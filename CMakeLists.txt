@@ -67,6 +67,9 @@ target_include_directories(mads_dash_core PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 target_link_libraries(mads_dash_core PUBLIC Mads::Mads)
+# Build-time MADS prefix: only a fallback for the default keys and scripts
+# folders (see net::prefix_path), which are found at runtime from the
+# executable's location.
 if(MADS_DASH_IN_MADS_TREE)
   set(_dash_prefix "${CMAKE_INSTALL_PREFIX}")
 else()
@@ -105,7 +108,10 @@ string(REGEX REPLACE "(..)" "0x\\1," _logo_hex "${_logo_hex}")
 file(CONFIGURE OUTPUT generated/ui/mads_logo.inc CONTENT "${_logo_hex}")
 target_link_libraries(mads_dash_ui PUBLIC mads_dash_core dash_imgui)
 target_link_libraries(mads_dash_ui PRIVATE dash_lua)
-# Default scripts folder, where the example scripts are installed.
+# Default scripts folder, where the example scripts are installed. At runtime
+# the prefix comes from the executable's location (net::prefix_path), as
+# installers are relocated; this build-time path is only the fallback for
+# development builds run from build/.
 target_compile_definitions(mads_dash_ui PRIVATE
   MADS_DASH_DEFAULT_SCRIPTS_DIR="${_dash_prefix}/${CMAKE_INSTALL_DATADIR}/mads-dashboard/scripts")
 

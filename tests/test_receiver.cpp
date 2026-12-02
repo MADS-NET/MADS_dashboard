@@ -100,3 +100,14 @@ TEST_CASE("missing_key_files lists the CURVE files that are not there") {
   CHECK(missing_key_files(f).empty());
   fs::remove_all(dir);
 }
+
+TEST_CASE("prefix_path: runtime prefix first, build-time path as fallback") {
+  using mads_dash::net::prefix_path;
+  namespace fs = std::filesystem;
+  // missing under the prefix: the build-time path, if it exists
+  const fs::path tmp = fs::temp_directory_path();
+  CHECK(fs::equivalent(prefix_path("no_such_subdir", tmp), tmp));
+  // neither exists: still the runtime path (shown as "not found")
+  CHECK(prefix_path("no_such_subdir", "/no/such/dir").filename() ==
+        "no_such_subdir");
+}

@@ -55,10 +55,14 @@ private:
   std::vector<Script> _scripts; ///< sorted by path, then name
 };
 
+/// `<MADS prefix>/share/mads-dashboard/scripts`, the prefix found at runtime
+/// (see net::prefix_path).
+std::filesystem::path default_scripts_dir();
+
 /// The folders the Scripts panel lists, from
 /// `<config dir>/mads-dashboard/script_folders.json`, always preceded by
-/// `<MADS prefix>/share/mads-dashboard/scripts` (where the example scripts are
-/// installed), which cannot be removed.
+/// default_scripts_dir() (where the example scripts are installed), which
+/// cannot be removed.
 std::vector<std::filesystem::path> load_script_folders();
 void save_script_folders(const std::vector<std::filesystem::path> &dirs);
 

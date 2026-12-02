@@ -1,5 +1,7 @@
 #include "script/script_host.hpp"
 
+#include "net/receiver.hpp" // prefix_path
+
 #include "ui/layout.hpp"
 #include "ui/views/spectrum_view.hpp"
 
@@ -387,8 +389,13 @@ fs::path folders_file() {
 }
 } // namespace
 
+fs::path default_scripts_dir() {
+  return net::prefix_path("share/mads-dashboard/scripts",
+                          MADS_DASH_DEFAULT_SCRIPTS_DIR);
+}
+
 std::vector<fs::path> load_script_folders() {
-  const fs::path def = MADS_DASH_DEFAULT_SCRIPTS_DIR;
+  const fs::path def = default_scripts_dir();
   std::vector<fs::path> dirs{def}; // always listed, first
   try {
     for (const auto &d : ui::load_layout_file(folders_file()))
@@ -401,8 +408,10 @@ std::vector<fs::path> load_script_folders() {
 
 void save_script_folders(const std::vector<fs::path> &dirs) {
   json j = json::array();
+  const fs::path def = default_scripts_dir();
   for (const auto &d : dirs)
-    j.push_back(d.string());
+    if (d != def) // implied: storing it would pin today's install prefix
+      j.push_back(d.string());
   ui::save_layout_file(folders_file(), j); // throws on I/O errors
 }
 

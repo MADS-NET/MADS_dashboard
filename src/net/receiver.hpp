@@ -32,6 +32,13 @@ std::vector<std::string> connect_args(const ConnectForm &form);
 /// missing from its keys folder; empty when crypto is off or all exist.
 std::vector<std::string> missing_key_files(const ConnectForm &form);
 
+/// `<MADS prefix>/rel`, the prefix found at runtime like `mads -p` (the
+/// folder above the executable's bin/), so relocated installs work. If that
+/// is missing but `built` (the prefix seen at build time) exists, `built`:
+/// a development build run from build/.
+std::filesystem::path prefix_path(const std::filesystem::path &rel,
+                                  const std::filesystem::path &built);
+
 /// The keys folder MADS agents use by default (<MADS prefix>/etc).
 std::string default_keys_dir();
 

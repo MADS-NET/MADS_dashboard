@@ -538,9 +538,8 @@ void AppWindow::draw_scripts() {
     if (ImGui::BeginPopupContextItem()) {
       if (ImGui::MenuItem("Open folder", nullptr, false, exists))
         open_folder(dir);
-      // the default folder (examples) cannot be removed
-      if (ImGui::MenuItem("Remove folder", nullptr, false,
-                          dir != MADS_DASH_DEFAULT_SCRIPTS_DIR))
+      // the default folder (examples, always first) cannot be removed
+      if (ImGui::MenuItem("Remove folder", nullptr, false, i > 0))
         std::erase(folders, dir);
       ImGui::EndPopup();
     }

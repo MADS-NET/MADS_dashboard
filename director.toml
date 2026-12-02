@@ -30,3 +30,16 @@ enabled = true
 [testsource]
 command = "mads source build/testsource/testsource.plugin"
 after = "broker"
+
+
+[dashboard]
+command = "mads dashboard"
+enabled = false
+
+[bag_1]
+command = "mads play -i bag_1.bag --recode --rate 1"
+enabled = false
+
+[bag_2]
+command = "mads play -i bag_2.bag --recode --rate 1"
+enabled = false

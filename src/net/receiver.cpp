@@ -59,7 +59,19 @@ std::vector<std::string> connect_args(const ConnectForm &f) {
   return args;
 }
 
-std::string default_keys_dir() { return MADS_DASH_DEFAULT_KEYS_DIR; }
+std::filesystem::path prefix_path(const std::filesystem::path &rel,
+                                  const std::filesystem::path &built) {
+  const std::filesystem::path dir = std::filesystem::path(Mads::prefix()) / rel;
+  std::error_code ec;
+  if (!std::filesystem::is_directory(dir, ec) &&
+      std::filesystem::is_directory(built, ec))
+    return built;
+  return dir;
+}
+
+std::string default_keys_dir() {
+  return prefix_path("etc", MADS_DASH_DEFAULT_KEYS_DIR).string();
+}
 
 std::vector<std::string> missing_key_files(const ConnectForm &f) {
   std::vector<std::string> missing;
