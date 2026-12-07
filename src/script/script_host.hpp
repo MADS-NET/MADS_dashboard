@@ -11,48 +11,82 @@ struct lua_State;
 
 namespace mads_dash::script {
 
-/// One user script: a Lua file whose `process(topic, msg, t)` turns messages
-/// of its input `topics` into messages of the derived topic `~<name>`.
+/// One user script: a Lua file whose `process(x, t)` computes derived data
+/// from the value `x` of one field. It runs only through a Binding.
 struct Script {
-  std::string name;           ///< file stem; output topic is "~" + name
+  std::string name;           ///< file stem
   std::filesystem::path path; ///< empty for scripts loaded from a string
   std::filesystem::file_time_type mtime{};
-  std::vector<std::string> topics; ///< MADS subscription entries ("" = all)
-  bool enabled = false;
-  std::string error; ///< last load or runtime error (empty = ok)
-  std::size_t calls = 0;
-  double total_us = 0; ///< time spent in process(), for the Scripts panel
-  std::shared_ptr<lua_State> L; ///< null when the script failed to load
+  std::string source;
+  std::vector<data::Kind> accepts; ///< from `accepts`; empty = any kind
+  std::string error;               ///< load error (empty = ok)
+
+  bool ok() const { return error.empty(); }
+  bool accepts_kind(data::Kind k) const;
 };
 
-/// Loads and runs user scripts. UI thread only, like the Store.
+/// A script bound to one field: it runs on every value of `input` and writes
+/// the derived topic `output`. Each binding has its own Lua state, so the
+/// same script bound to two fields keeps two separate states.
+struct Binding {
+  std::string script; ///< Script::name
+  std::string input;  ///< keypath, `/topic/a/b` or `/topic/arr[2]`
+  std::string output; ///< derived topic, `~...`
+  bool enabled = true;
+  std::string error;   ///< runtime error, or why it cannot run (empty = ok)
+  std::string printed; ///< last line of the script's print()
+  std::size_t calls = 0;
+  double total_us = 0; ///< time spent in process(), for the Scripts panel
+  std::shared_ptr<lua_State> L; ///< null while the script is not loaded
+};
+
+/// Loads scripts and runs their bindings. UI thread only, like the Store.
 class ScriptHost {
 public:
-  /// (Re)loads a script from source. Keeps `enabled` of an existing script of
-  /// the same path (or, without a path, the same name); a new one starts
-  /// disabled. Errors go to Script::error, as does a name already taken by a
-  /// loaded script of another folder (output topics must be unique).
+  /// (Re)loads a script from source and restarts its bindings (fresh state,
+  /// `enabled` kept). Errors go to Script::error, as does a name already
+  /// taken by a loaded script of another folder (bindings refer to names).
   void load(const std::string &name, const std::string &source,
             const std::filesystem::path &path = {});
   /// Syncs with the `*.lua` files of `dirs`: loads new ones, reloads those
-  /// whose mtime changed or that are not loaded (fixed name clash), drops
-  /// scripts whose file or folder is gone. Called about once a second.
+  /// whose mtime changed or that failed to load (a fixed name clash), drops
+  /// scripts whose file or folder is gone (their bindings stay, stopped,
+  /// until the script is back). Called about once a second.
   void scan(const std::vector<std::filesystem::path> &dirs);
-  /// Runs every enabled, loaded script whose topics match `msg.topic` (never
-  /// derived `~` topics) and appends its result to `out` as a message of topic
-  /// `~<name>`. A runtime error (or a call exceeding the instruction budget)
-  /// sets Script::error and disables that script.
+
+  /// Binds `script` to the field `input`, writing the topic `output`. Returns
+  /// an error (and binds nothing) when `output` is not a valid, unused name;
+  /// see output_error(). A missing script is not an error: the binding waits.
+  std::string bind(const std::string &script, const std::string &input,
+                   const std::string &output, bool enabled = true);
+  void unbind(const std::string &output);
+  /// Removes every binding.
+  void clear_bindings() { _bindings.clear(); }
+  /// Turning a binding on clears its runtime error and restarts its state.
+  void set_enabled(const std::string &output, bool on);
+  /// Why `output` cannot name a new binding ("" = it can): it must start
+  /// with `~`, have a name after it, hold no `/`, `[` or `]`, and be unused.
+  std::string output_error(const std::string &output) const;
+  /// `~<script>:<topic>.<field>` (`/` and `[i]` become `.`), made unique.
+  std::string default_output(const std::string &script,
+                             const std::string &input) const;
+
+  /// Runs every enabled binding whose input field is in `msg` (never derived
+  /// `~` topics) and appends its result to `out` as a message of its output
+  /// topic. A runtime error (or a call exceeding the instruction budget) sets
+  /// Binding::error and disables that binding.
   void on_message(const data::Message &msg, double t,
                   std::vector<data::Message> &out);
 
-  void set_enabled(const std::string &name, bool on);
-  std::vector<std::string> enabled() const;
   const std::vector<Script> &scripts() const { return _scripts; }
+  const std::vector<Binding> &bindings() const { return _bindings; }
 
 private:
-  Script *find(const std::string &name); ///< prefers the loaded one
+  const Script *find(const std::string &name) const; ///< prefers a loaded one
   Script *find_path(const std::filesystem::path &path);
-  std::vector<Script> _scripts; ///< sorted by path, then name
+  void start(Binding &b);         ///< new Lua state from its script, if loaded
+  std::vector<Script> _scripts;   ///< sorted by path, then name
+  std::vector<Binding> _bindings; ///< in creation order
 };
 
 /// `<MADS prefix>/share/mads-dashboard/scripts`, the prefix found at runtime

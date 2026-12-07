@@ -200,7 +200,12 @@ void AppWindow::notify(std::string text, bool error) {
 nlohmann::json AppWindow::current_layout() const {
   auto j = layout_to_json(_views, _timeline.window, _buffer,
                           ImGui::SaveIniSettingsToMemory());
-  j["scripts"] = _scripts.enabled();
+  auto &scripts = j["scripts"] = nlohmann::json::array();
+  for (const auto &b : _scripts.bindings())
+    scripts.push_back({{"script", b.script},
+                       {"input", b.input},
+                       {"output", b.output},
+                       {"enabled", b.enabled}});
   return j;
 }
 
@@ -215,20 +220,25 @@ void AppWindow::apply_layout(const nlohmann::json &j) {
   _buffer = l.buffer;
   _store.set_retention(_buffer);
   _pending_ini = l.imgui_ini;
-  // enabled scripts: the views may plot their derived ~topics
-  std::vector<std::string> on;
-  if (auto it = j.find("scripts"); it != j.end() && it->is_array())
-    for (const auto &n : *it)
-      if (n.is_string())
-        on.push_back(n.get<std::string>());
+  // script bindings: the views may plot their derived ~topics
   _scripts.scan(_script_folders);
-  for (const auto &sc : _scripts.scripts())
-    _scripts.set_enabled(sc.name, std::ranges::find(on, sc.name) != on.end());
-  for (const auto &n : on)
-    if (!std::ranges::any_of(_scripts.scripts(),
-                             [&](const auto &sc) { return sc.name == n; }))
-      std::fprintf(stderr, "mads-dashboard: layout: script %s.lua not found\n",
-                   n.c_str());
+  _scripts.clear_bindings();
+  if (auto it = j.find("scripts"); it != j.end() && it->is_array())
+    for (const auto &n : *it) {
+      std::string err;
+      if (n.is_object())
+        err = _scripts.bind(n.value("script", ""), n.value("input", ""),
+                            n.value("output", ""), n.value("enabled", true));
+      else if (n.is_string()) // saved before scripts were bound to fields
+        err = "script " + n.get<std::string>() +
+              ": run it again from the Sources tree (right-click > Run script)";
+      if (!err.empty())
+        std::fprintf(stderr, "mads-dashboard: layout: %s\n", err.c_str());
+    }
+  for (const auto &b : _scripts.bindings())
+    if (!b.error.empty())
+      std::fprintf(stderr, "mads-dashboard: layout: %s: %s\n", b.output.c_str(),
+                   b.error.c_str());
 }
 
 void AppWindow::file_actions() {
@@ -514,7 +524,8 @@ std::string short_path(const std::filesystem::path &dir) {
 void AppWindow::draw_scripts() {
   ImGui::SetNextWindowDockID(_sources_dock, ImGuiCond_FirstUseEver);
   ImGui::Begin(kScriptsWin);
-  ImGui::TextDisabled("Lua scripts: each writes the topic ~<name>.");
+  ImGui::TextDisabled("To run a script: right-click a field in %s.",
+                      kSourcesWin);
   std::vector<std::filesystem::path> folders = _script_folders;
   if (ImGui::Button("Add folder...")) {
     const std::filesystem::path d =
@@ -522,7 +533,47 @@ void AppWindow::draw_scripts() {
     if (!d.empty() && std::ranges::find(folders, d) == folders.end())
       folders.push_back(d);
   }
-  std::optional<std::pair<std::string, bool>> toggle; // not while iterating
+  // changes are applied after the loops, which iterate over the bindings
+  std::optional<std::pair<std::string, bool>> toggle;
+  std::optional<std::string> remove;
+  const auto red = ImVec4(1, 0.4f, 0.4f, 1);
+  auto draw_bindings = [&](const std::string &script) {
+    bool any = false;
+    for (const auto &b : _scripts.bindings()) {
+      if (b.script != script)
+        continue;
+      any = true;
+      ImGui::PushID(b.output.c_str());
+      bool on = b.enabled;
+      if (ImGui::Checkbox(b.output.c_str(), &on))
+        toggle = {b.output, on};
+      ImGui::SetItemTooltip("%s -> %s", b.input.c_str(), b.output.c_str());
+      ImGui::SameLine();
+      if (!b.error.empty())
+        ImGui::TextColored(red, "error");
+      else if (!b.enabled)
+        ImGui::TextDisabled("off");
+      else if (b.calls > 0)
+        ImGui::TextDisabled("%zu calls, %.1f us/call", b.calls,
+                            b.total_us / b.calls);
+      else
+        ImGui::TextDisabled("waiting for data");
+      ImGui::SameLine();
+      if (ImGui::SmallButton("x"))
+        remove = b.output;
+      ImGui::SetItemTooltip("Stop and remove (its data stay until cleared)");
+      if (!b.error.empty())
+        ImGui::TextWrapped("%s", b.error.c_str());
+      if (!b.printed.empty()) { // last line of the script's print()
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("> %s", b.printed.c_str());
+        ImGui::PopStyleColor();
+      }
+      ImGui::PopID();
+    }
+    return any;
+  };
   for (std::size_t i = 0; i < _script_folders.size(); ++i) {
     const auto &dir = _script_folders[i];
     ImGui::PushID(static_cast<int>(i));
@@ -550,21 +601,22 @@ void AppWindow::draw_scripts() {
           continue;
         any = true;
         ImGui::PushID(sc.path.string().c_str());
-        bool on = sc.enabled;
-        ImGui::BeginDisabled(!sc.L); // failed to load: cannot run
-        if (ImGui::Checkbox(sc.name.c_str(), &on))
-          toggle = {sc.name, on};
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (!sc.error.empty())
-          ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "error");
-        else if (sc.calls > 0)
-          ImGui::TextDisabled("%zu calls, %.1f us/call", sc.calls,
-                              sc.total_us / sc.calls);
-        else
-          ImGui::TextDisabled("%s", sc.enabled ? "waiting for data" : "off");
-        if (!sc.error.empty())
+        ImGui::TextUnformatted(sc.name.c_str());
+        if (!sc.ok()) {
+          ImGui::SameLine();
+          ImGui::TextColored(red, "error");
           ImGui::TextWrapped("%s", sc.error.c_str());
+        }
+        // the bindings run the loaded script of that name: list them there
+        // (or under a broken one, when no script of that name loads)
+        const bool owner =
+            sc.ok() || std::ranges::none_of(_scripts.scripts(), [&](auto &o) {
+              return o.name == sc.name && o.ok();
+            });
+        ImGui::Indent();
+        if (owner && !draw_bindings(sc.name) && sc.ok())
+          ImGui::TextDisabled("not running");
+        ImGui::Unindent();
         ImGui::PopID();
       }
       if (!any)
@@ -573,8 +625,25 @@ void AppWindow::draw_scripts() {
     }
     ImGui::PopID();
   }
+  // bindings whose script is in no folder: still listed, to remove them
+  std::vector<std::string> missing;
+  for (const auto &b : _scripts.bindings())
+    if (std::ranges::none_of(_scripts.scripts(),
+                             [&](auto &sc) { return sc.name == b.script; }) &&
+        std::ranges::find(missing, b.script) == missing.end())
+      missing.push_back(b.script);
+  for (const auto &name : missing) {
+    ImGui::PushID(name.c_str());
+    ImGui::TextColored(red, "%s.lua (not found)", name.c_str());
+    ImGui::Indent();
+    draw_bindings(name);
+    ImGui::Unindent();
+    ImGui::PopID();
+  }
   if (toggle)
     _scripts.set_enabled(toggle->first, toggle->second);
+  if (remove)
+    _scripts.unbind(*remove);
   if (folders != _script_folders) { // added or removed: persist, rescan
     _script_folders = std::move(folders);
     try {
@@ -725,6 +794,39 @@ void AppWindow::draw_source_menu(const std::string &key,
         ImGui::MenuItem(
             ("Add to " + v->title().substr(0, v->title().find("###"))).c_str()))
       v->add_source(key);
+  if (topic.starts_with('~')) // derived data are not script inputs (no loops)
+    return;
+  ImGui::Separator();
+  if (!ImGui::BeginMenu("Run script"))
+    return;
+  bool scripts = false;
+  for (const auto &sc : _scripts.scripts()) {
+    if (!sc.ok() || !sc.accepts_kind(s.kind))
+      continue;
+    scripts = true;
+    if (!ImGui::BeginMenu(sc.name.c_str()))
+      continue;
+    if (ImGui::IsWindowAppearing())
+      std::snprintf(_bind_output, sizeof _bind_output, "%s",
+                    _scripts.default_output(sc.name, key).c_str());
+    ImGui::TextDisabled("Output topic");
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("M").x * 32);
+    const bool enter =
+        ImGui::InputText("##output", _bind_output, sizeof _bind_output,
+                         ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string err = _scripts.output_error(_bind_output);
+    if (!err.empty())
+      ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", err.c_str());
+    if (ImGui::MenuItem("Run", nullptr, false, err.empty()) ||
+        (enter && err.empty())) {
+      _scripts.bind(sc.name, key, _bind_output);
+      ImGui::CloseCurrentPopup(); // closes the whole menu chain
+    }
+    ImGui::EndMenu();
+  }
+  if (!scripts)
+    ImGui::TextDisabled("No script accepts this kind of data");
+  ImGui::EndMenu();
 }
 
 void AppWindow::draw_timeline() {

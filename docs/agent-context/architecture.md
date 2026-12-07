@@ -6,7 +6,7 @@
                               ▼
             UI thread, once per frame: drain → data::Store::ingest (flatten)
                               │  Store has a single owner: no locks
-                              │  script::ScriptHost::on_message → ~<name> msgs
+                              │  script::ScriptHost::on_message → ~<output> msgs
                               │  → Store::ingest_at(msg, t of the input sample)
                               ▼
             ui::AppWindow: Sources tree, Scripts, Timeline, Views (ImGui + ImPlot/ImPlot3D)
@@ -22,7 +22,7 @@
 | `src/net/receiver.{hpp,cpp}` | `Receiver` (network thread), `ConnectForm` + `connect_args()` (Connect dialog → CLI args), `missing_key_files()`, `default_keys_dir()`. |
 | `src/data/store.{hpp,cpp}` | `Store`, `Series`, `Kind`, `flatten()`, `TimeBase`, `timecode_to_utc()`, `parse_iso8601()`, `local_utc_offset()`. |
 | `src/data/export_hdf5.{hpp,cpp}` | `export_hdf5()`: Store → HDF5 file (HighFive). |
-| `src/script/script_host.{hpp,cpp}` | `ScriptHost` (Lua 5.4 user scripts → derived `~` topics), `load/save_script_folders()` (`script_folders.json`; the default `default_scripts_dir()` = `<MADS prefix>/share/mads-dashboard/scripts`, where `share/scripts/*.lua` are installed, is always first, cannot be removed and is not stored). The prefix is found at runtime, like `mads -p`, by `net::prefix_path()` (folder above the executable's `bin/`; installers are relocated, so a build-time path is wrong, e.g. `D:/a/MADS/...` from CI); the build-time `MADS_DASH_DEFAULT_SCRIPTS_DIR` is only the fallback for a development build run from `build/`. Same for the default keys folder (`etc`). Compiled into `mads_dash_ui` (its `dash.fft` reuses `ui::spectrum()`). |
+| `src/script/script_host.{hpp,cpp}` | `ScriptHost` (Lua 5.4 user scripts run on fields, `Binding`s → derived `~` topics), `load/save_script_folders()` (`script_folders.json`; the default `default_scripts_dir()` = `<MADS prefix>/share/mads-dashboard/scripts`, where `share/scripts/*.lua` are installed, is always first, cannot be removed and is not stored). The prefix is found at runtime, like `mads -p`, by `net::prefix_path()` (folder above the executable's `bin/`; installers are relocated, so a build-time path is wrong, e.g. `D:/a/MADS/...` from CI); the build-time `MADS_DASH_DEFAULT_SCRIPTS_DIR` is only the fallback for a development build run from `build/`. Same for the default keys folder (`etc`). Compiled into `mads_dash_ui` (its `dash.fft` reuses `ui::spectrum()`). |
 | `src/ui/app_window.{hpp,cpp}` | Window, main loop, menus, Connect dialog, Sources tree, Timeline panel, view windows, session/layout/export actions, `--stats`. |
 | `src/ui/view.{hpp,cpp}` | `View` base class, `Timeline`, `ViewType` registry (`view_types()`). |
 | `src/ui/views/*_view.{hpp,cpp}` | One file pair per chart type (globbed by CMake). |
@@ -57,11 +57,14 @@ Namespaces: `mads_dash::{app,net,data,ui}`.
 
 ## Scripts: `script::ScriptHost`
 
-- One `lua_State` per script (base, math, string, table, `os.clock`/`os.time`; no io/require/dofile), file stem = name, output topic `~<name>`. Contract: global `topics` (MADS subscription entries, matched with `Mads::subscription_matches`; `~` topics are never inputs, so no loops) and `process(topic, msg, t)`; a returned table is the payload, a scalar becomes `{value: x}`, nil emits nothing.
+- Two types: `Script` is a file (name = file stem, source, `accepts` kinds, load error); `Binding` is a script run on one field (`input` keypath, `output` topic `~...`, `enabled`, stats, runtime error) and owns its own `lua_State`, so one script on two fields keeps two states. The file is compiled once as a probe on load, then once per binding.
+- Contract: `process(x, t)`, `x` = the field's value as Lua (arrays 1-based); optional global `accepts` (`"number"|"bool"|"string"|"array"|"matrix"` or a list; `Script::accepts_kind()` filters the Run script menu). A table with named fields is the payload; any other value (scalar or array) becomes `{value: x}`; nil emits nothing. A global `topics` (the old whole-message contract) is a load error that explains the change. Libs: base, math, string, table, `os.clock`/`os.time`, `dash.fft`, `dash.acf`, `dash.parse_iso_date` (C++), `dash.window`, `dash.quat_to_euler`, `dash.euler_to_quat` (Lua chunk `kDashLua`, run in every state); `print` replaced: keeps the last line in the registry, copied to `Binding::printed` after each call (`data::parse_iso8601`, as the `$date` time base); no io/require/dofile.
+- `on_message`: skips `~` topics (no loops) and topics without an enabled binding; otherwise runs `data::flatten` on the message (the same keypaths as the Store and the Sources tree, `[i]` included) and calls every binding whose `input` equals a leaf path.
 - Runs on the UI thread right after `Store::ingest()`, which returns the sample time; outputs go through `Store::ingest_at(msg, t)` so derived samples share their input's time whatever its time base. `shortcut:` move to the receiver thread if script cost hurts fps at kHz rates.
-- Instruction-count hook: 1e6 instructions per call, then the call fails. Runtime errors disable the script (`Script::error`); load errors leave it unloadable until the file changes.
-- `scan(dirs)` once a second (with `trim()`), over the panel's folder list (one level, no recursion): new/changed (mtime)/deleted `*.lua`; scripts are keyed by path; a name already loaded from another folder is an error (unique `~` topics), retried each scan. Enabled set travels in the layout JSON as `scripts` (written/read by `AppWindow`, not `layout.cpp`).
-- Tests read the examples from `share/scripts` (`MADS_DASH_EXAMPLES_DIR`).
+- Instruction-count hook: 1e6 instructions per call, then the call fails. Runtime errors disable the binding (`Binding::error`); `set_enabled(output, true)` restarts it with a fresh state. Load errors stop the script's bindings until the file changes.
+- `scan(dirs)` once a second (with `trim()`), over the panel's folder list (one level, no recursion): new/changed (mtime)/deleted `*.lua`; scripts are keyed by path; a name already loaded from another folder is an error (bindings refer to names), retried each scan. (Re)loading a script restarts its bindings, unless it lost a name clash. Bindings of a deleted script stay, stopped ("not found"), and restart when it is back.
+- Output names: `default_output()` = `~<script>:<topic>.<field>` (`/` and `[i]` → `.`, `-2`... if taken); `output_error()` requires a leading `~`, no `/[]` (the topic is a keypath's first component), unique. Bindings travel in the layout JSON as `scripts: [{script, input, output, enabled}]` (written/read by `AppWindow`, not `layout.cpp`); old string entries are skipped with a warning.
+- Tests read the examples from `share/scripts` (`MADS_DASH_EXAMPLES_DIR`); a test fails if a `dash` function or an example is missing from `share/scripts/README.md` (installed with the scripts).
 
 ## Timeline and views
 

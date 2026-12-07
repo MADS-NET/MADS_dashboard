@@ -12,7 +12,7 @@ The window has four areas:
 - **Sources** (left): a tree of every keypath received so far, with the latest value of each field. Right-click a field to create a view from it. See section 3.
 - **Views** (centre): the charts. Each view is its own window. Drag views to rearrange them. New views appear here as tabs.
 - **Timeline** (bottom): pause and resume, the time window, the buffer size and a scrub slider. See section 5.
-- **Scripts** (a tab next to Sources): Lua scripts that compute derived data from the received messages. See section 8.
+- **Scripts** (a tab next to Sources): Lua scripts that compute derived data from a field, run from the Sources tree. See section 8.
 
 ## 2. Start and connect
 
@@ -139,6 +139,7 @@ Right-click a field to see:
 - **New <type> view**: one entry for each view type that accepts the kind. The new view starts with this field as its source.
 - **Add to <view>**: one entry for each existing view that accepts the kind.
 - **No view for this kind of data**: shown when no view accepts the kind.
+- **Run script ▸ <script>**: runs a script on the field, writing a derived `~` topic (section 8.1). Not on derived topics.
 
 Right-click a topic name (the top node of its tree) to see its current time field. If it is not the MADS timecode, **Use MADS timecode as time** appears.
 
@@ -277,42 +278,54 @@ Each view is titled by its type and number, for example `Time series #3`. Views 
 
 ## 8. Scripts (derived data)
 
-A script is a small Lua 5.4 file that computes new data from the received messages. Examples are a filtered signal, the norm of a vector, Euler angles from a quaternion, or a spectrum. Its result is published *inside the dashboard* as the topic `~<name>`, where `<name>` is the file name without `.lua`. The derived topic appears in the Sources tree like any other topic, so every view can plot it, and layouts and HDF5 export include it. Nothing is sent to the broker.
+A script is a small Lua 5.4 file that computes new data from one field: a filtered signal, Euler angles from a quaternion, a spectrum. You run a script *on a field* from the Sources tree, much as you open a view on it. Its results are published *inside the dashboard* as a derived topic, whose name starts with `~`. The derived topic appears in the Sources tree like any other topic, so every view can plot it, and layouts and HDF5 export include it. Nothing is sent to the broker.
 
-### 8.1 Script folders
+The same script can run on several fields at once. Each run has its own output topic and its own state.
 
-The **Scripts** panel lists folders of scripts. Each folder is one line that expands to show the `.lua` files it holds; subfolders are not searched. A long path is shortened to its last two folders: hover over it to see it in full.
+### 8.1 Running a script
+
+- Right-click a field in the Sources tree and choose **Run script ▸ <script>**. The menu lists the scripts that accept the field's kind of data (section 8.3, `accepts`).
+- The submenu shows the **output topic**. By default it is `~<script>:<topic>.<field>`: for example `~smooth:testsource.accel`, or `~fft_curve:testsource.accel.0` for `accel[0]`. You can edit it. It must start with `~`, cannot hold `/`, `[` or `]`, and must not be used by another run. Click **Run**, or press Enter.
+- The run starts at once and is listed in the Scripts panel under its script, with:
+  - a checkbox to pause and resume it (resuming restarts its state);
+  - the number of calls and the mean time per call;
+  - **x** to stop and remove it. The data it already produced stay until they leave the buffer or you clear the data.
+- Runs are saved in the session and in layout files (section 9).
+- Derived `~` topics cannot be the input of a script, so scripts cannot feed each other in a loop.
+
+### 8.2 Script folders
+
+The **Scripts** panel lists folders of scripts. Each folder is one line that expands to show the `.lua` files it holds, each with its runs; subfolders are not searched. A long path is shortened to its last two folders: hover over it to see it in full.
 
 - The list always starts with `<MADS prefix>/share/mads-dashboard/scripts` (`<MADS prefix>` is the output of `mads -p`). Installing the dashboard puts the example scripts there. This folder cannot be removed.
 - **Add folder...** adds a folder to the list.
 - Right-click a folder for **Open folder** (in the file manager) and **Remove folder** (from the list; no file is deleted; not available for the default folder).
 - The list is kept between runs, in `mads-dashboard/script_folders.json` in the per-user config folder (next to `session.json`, see section 9.1).
 
-Edit the scripts in any text editor: the dashboard reloads a file about a second after it changes, and also picks up new and deleted files. The file name is the output topic, so two folders cannot both hold a script of the same name: the second one shows an error and cannot be enabled, until the first is renamed or its folder removed.
+Edit the scripts in any text editor. The dashboard reloads a file about a second after it changes, and its runs restart with a fresh state. It also picks up new and deleted files: the runs of a script whose file is gone stay in the panel, stopped, until the file comes back. A script's name is its file name without `.lua`, and runs refer to it by name, so two folders cannot both hold a script of the same name: the second one shows an error until the first is renamed or its folder removed.
 
-Under each folder, the panel lists every script with a checkbox. Scripts start **off**: tick one to run it. Next to each script the panel shows *off*, *waiting for data*, the number of calls and the mean time per call, or *error* followed by the message. The enabled scripts are saved in the session and in layout files, under `scripts`.
-
-### 8.2 Writing a script
+### 8.3 Writing a script
 
 ```lua
--- low-pass filter and norm of testsource's accel
-topics = { "testsource" }       -- input topics; { "" } means every topic
+-- low-pass filter of a number
+accepts = "number"              -- optional: the kinds of data it takes
 
-local a, lp = 0.1, { 0, 0, 0 }
-function process(topic, msg, t)  -- msg: the message as a Lua table; t: its time
-  for i = 1, 3 do lp[i] = lp[i] + a * (msg.accel[i] - lp[i]) end
-  local n = math.sqrt(msg.accel[1]^2 + msg.accel[2]^2 + msg.accel[3]^2)
-  return { accel_lp = lp, norm = n }
+local alpha, lp = 0.1, nil
+function process(x, t)          -- x: the field's value; t: its time
+  lp = lp and lp + alpha * (x - lp) or x
+  return { lp = lp, raw = x }
 end
 ```
 
-- `topics` lists the input topics, with the same rules as a MADS `sub_topic`: MQTT wildcards (`+`, `#`) and prefix matching. Derived `~` topics are never script inputs.
-- `process(topic, msg, t)` is called once for every message of those topics. `msg` is the JSON payload as a Lua table: objects have string keys, arrays are 1-based (`msg.accel[1]` is the keypath `accel[0]`). `t` is the sample time in seconds, from the topic's time base (section 4).
-- What `process` returns becomes one message of `~<name>`, timed at `t`, so it lines up with its input on the timeline:
-  - a table: its fields become keypaths, `/~smooth/norm`, `/~smooth/accel_lp`, `/~smooth/accel_lp[0]`, and so on;
-  - a number, bool or string: the keypath `/~<name>/value`;
+- `process(x, t)` is called for every message that has the field. `x` is the field's value: a number, a bool, a string, an array of numbers, or a matrix (an array of rows). Arrays are 1-based: `x[1]` is the element `[0]` of the Sources tree. `t` is the sample time in seconds, from the topic's time base (section 4).
+- `accepts` (optional) is a kind, or a list of kinds, among `"number"`, `"bool"`, `"string"`, `"array"` and `"matrix"` (section 3.2). The menu offers the script only on fields of those kinds. Without `accepts`, it is offered on every field.
+- What `process` returns becomes one message of the output topic, timed at `t`, so it lines up with its input on the timeline:
+  - a table with named fields: each field becomes a keypath, `/~smooth:testsource.accel/lp`, `/~smooth:testsource.accel/lp[0]`, and so on;
+  - anything else (a number, a bool, a string, an array): the keypath `/<output topic>/value`;
   - `nil`: nothing. Use it to decimate or to emit only now and then.
-- Variables outside `process` keep their values between calls, so a script can hold filter states, counters and ring buffers.
+- `print(...)` shows its last line under the run in the Scripts panel, for debugging. (The dashboard's own output is discarded when it runs detached, section 2.)
+- Variables outside `process` keep their values between calls, so a script can hold filter states, counters and ring buffers. Each run has its own copy of them.
+- Settings such as a filter constant or a window length go at the top of the script, as in the examples.
 - The kind of data each result has decides which views accept it (section 3.2):
 
 | Return | Kind | Views |
@@ -325,31 +338,35 @@ end
 
 - Available: the Lua `string`, `math` and `table` libraries, the base functions, `os.clock` and `os.time`. Not available: files (`io`, `dofile`), processes (`os.execute`) and modules (`require`).
 - `dash.fft(t, v)`: amplitude spectrum of samples `v` taken at times `t` (two arrays of equal length). It works like the Spectrum view and returns `{ f = {...}, amp = {...} }`.
+- `dash.acf(t, v [, maxlag])`: normalised autocorrelation of `v` (1 at lag 0) for lags 0 to `maxlag` samples (default: half the samples). Returns `{ lag = {...}, r = {...} }`, with `lag` in seconds from the mean sample period of `t`, or `nil` when `v` has fewer than 2 samples or is constant.
+- `dash.window(n)`: a window of the last `n` samples, for spectra and other computations over recent data. `w:push(t, v)` adds one and drops the oldest when full; `w:full()`, `w:size()` (or `#w`), `w:count()` (samples ever pushed, to act every k samples), `w:times()` and `w:values()` (arrays, oldest first), `w:clear()`.
+- `dash.quat_to_euler(q)`: `roll, pitch, yaw` in degrees from a quaternion `{qw, qx, qy, qz}` (normalised first); yaw about z, then pitch about y, then roll about x. `dash.euler_to_quat(roll, pitch, yaw)` is the inverse and returns `{qw, qx, qy, qz}`.
+- `dash.parse_iso_date(s)`: an ISO 8601 date-time string (`2024-06-01T12:34:56.789Z`, with a `+02:00` style offset, or with no zone for UTC) to UTC seconds since the epoch, as for `$date` time fields (section 4); `nil` if `s` is not one. A script run on a `$date` field gets the string itself, so use this to compute with it.
 
-### 8.3 Errors
+### 8.4 Errors
 
-- A syntax error, or a script without a `process` function, shows *error* and the message (with the file name and line) in the panel. The script cannot be enabled until the file is fixed.
-- An error while running `process` (for example a field missing from a message) turns the script off and shows the message. Tick it again to retry, or fix the file: saving reloads it.
+- A script that does not load shows *error* and the message (with the file name and line) in the panel, and is not offered in the menu. Its runs stop until the file is fixed. Causes: a syntax error, no `process` function, an unknown kind in `accepts`, or a `topics` variable. Scripts written for earlier versions of the dashboard set `topics` and read whole messages, `process(topic, msg, t)`: remove `topics`, take the value from `x`, and run the script on the field.
+- An error while running `process` (for example arithmetic on a string) stops that run and shows the message under it. Tick it again to retry with a fresh state, or fix the file: saving reloads it and restarts its runs.
 - A call that runs too long (more than about a million Lua instructions, for example an endless loop) is stopped in the same way, so a script cannot freeze the dashboard.
-- Scripts run in the dashboard's drawing loop. The time per call in the panel tells you what a script costs: at 1000 messages per second, 100 µs per call takes a tenth of the time.
+- Scripts run in the dashboard's drawing loop. The time per call in the panel tells you what a run costs: at 1000 messages per second, 100 µs per call takes a tenth of the time.
 
-### 8.4 The example scripts
+### 8.5 The example scripts
 
-They all read the `testsource` topic (section 10.1):
+`testsource` (section 10.1) has a field for each of them, except `quaternion.lua`, which needs angles:
 
-| Script | Computes | View |
-|--------|----------|------|
-| `smooth.lua` | low-pass filtered `accel`, the derivative of `accel[0]`, the norm | Time series |
-| `euler.lua` | roll, pitch and yaw in degrees from the `pose` quaternion, and the position | Time series, XYZ |
-| `quaternion.lua` | the inverse: a quaternion `q` and a 7-element `pose` from roll, pitch and yaw (for the demo, made from `accel`; replace its `angles()` function with your own fields) | XYZ (pose axes), Time series |
-| `spectrogram.lua` | spectra of `accel[0]` over the last 128 samples, the last 64 of them as rows | Heatmap |
-| `fft_curve.lua` | the spectrum of `accel[0]` as `{x, y}` | XY curve |
-| `autocorr.lua` | the normalised autocorrelation of `accel[0]` over the last 128 samples, against the lag in seconds, as `{x, y}` | XY curve |
-| `state_code.lua` | `state` as a number (idle 0, run 1, hold 2) and the seconds spent in it | Time series, Histogram |
+| Script | Run it on | Computes | View |
+|--------|-----------|----------|------|
+| `smooth.lua` | a number or an array, e.g. `accel` | `lp`, the low-pass filtered value, and `d`, its time derivative | Time series |
+| `euler.lua` | a quaternion `[qw, qx, qy, qz]` or a pose `[x, y, z, qw, qx, qy, qz]`, e.g. `pose` | `roll`, `pitch` and `yaw` in degrees; for a pose, also the position `pos` | Time series, XYZ |
+| `quaternion.lua` | `[roll, pitch, yaw]` in degrees | the inverse of `euler.lua`: the quaternion `q`, and `pose` at the origin | XYZ (pose axes), Time series |
+| `spectrogram.lua` | a number, e.g. `accel[0]` | `waterfall`: spectra of the last 128 samples, the last 64 of them as rows | Heatmap |
+| `fft_curve.lua` | a number | `spectrum`, as `{x, y}` | XY curve |
+| `autocorr.lua` | a number | `acf`: the normalised autocorrelation over the last 128 samples, against the lag in seconds, as `{x, y}` | XY curve |
+| `state_code.lua` | a string, e.g. `state` | `code`: the state as a number (in order of appearance, or fixed in the script), and `seconds` spent in it | Time series, Histogram |
 
-The examples are installed in `<MADS prefix>/share/mads-dashboard/scripts`, and are also in the repository under `share/scripts/`. To change one, copy it to a folder of your own and rename it, as installing again overwrites them.
+The examples are installed in `<MADS prefix>/share/mads-dashboard/scripts`, with a `README.md` that sums up the script contract and the `dash` functions (**Open folder** on that folder shows it). They are also in the repository under `share/scripts/`. To change one, copy it to a folder of your own and rename it, as installing again overwrites them.
 
-### 8.5 Heavier processing
+### 8.6 Heavier processing
 
 For work that needs NumPy or SciPy, machine learning, or should also feed other agents, write a MADS **filter** agent (any language MADS supports). It subscribes to the input topics and publishes its results on a new topic, and the dashboard plots that topic like any other. Scripts are for quick, light preprocessing inside the dashboard.
 
@@ -368,7 +385,7 @@ For work that needs NumPy or SciPy, machine learning, or should also feed other 
 
 - **File → Save layout...** writes a JSON file, `layout.json` by default.
 - **File → Load layout...** opens a JSON file. It replaces the current views, the timeline window and the buffer.
-- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the enabled scripts, section 8) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
+- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the scripts running, each with `script`, `input` field, `output` topic and `enabled`, section 8.1) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
 
 ### 9.3 HDF5 export
 

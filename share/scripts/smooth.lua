@@ -1,21 +1,23 @@
--- Low-pass (alpha 0.1) of the three accel channels, derivative of accel[1]
--- and the accel norm. Plot ~smooth/lp[1], ~smooth/d1, ~smooth/norm in a
--- Time series.
-topics = {"testsource"}
+-- Low-pass filter (alpha 0.1) of a number, or of each element of an array,
+-- and the time derivative of the filtered value. Run it on a field (in
+-- Sources, right-click > Run script), then plot lp and d in a Time series.
+accepts = {"number", "array"}
 
-local alpha = 0.1
-local lp, prev_t, prev_a
+local alpha = 0.1 -- 0..1: smaller is smoother
+local lp, prev, prev_t
 
-function process(_, m, t)
-  local a = m.accel
-  if not a then return nil end
-  if not lp then
-    lp = {a[1], a[2], a[3]}
+function process(x, t)
+  local v = type(x) == "table" and x or {x}
+  if not lp or #lp ~= #v then -- first value (or the size changed): restart
+    lp, prev = {table.unpack(v)}, nil
   else
-    for i = 1, 3 do lp[i] = lp[i] + alpha * (a[i] - lp[i]) end
+    for i = 1, #v do lp[i] = lp[i] + alpha * (v[i] - lp[i]) end
   end
-  local d = 0
-  if prev_t and t > prev_t then d = (a[1] - prev_a) / (t - prev_t) end
-  prev_t, prev_a = t, a[1]
-  return {lp = lp, d1 = d, norm = math.sqrt(a[1]^2 + a[2]^2 + a[3]^2)}
+  local d = {}
+  for i = 1, #v do
+    d[i] = (prev and t > prev_t) and (lp[i] - prev[i]) / (t - prev_t) or 0
+  end
+  prev, prev_t = {table.unpack(lp)}, t
+  if type(x) == "table" then return {lp = lp, d = d} end
+  return {lp = lp[1], d = d[1]}
 end

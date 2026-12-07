@@ -7,9 +7,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <numbers>
 #include <sstream>
 
+using mads_dash::data::Kind;
 using mads_dash::data::Message;
 using mads_dash::script::ScriptHost;
 using nlohmann::json;
@@ -17,9 +19,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const char *kIdentity = "topics = {''}\nfunction process(_, m) return m end";
+const char *kIdentity = "function process(x) return x end";
+const char *kCounter = "local n = 0\nfunction process() n = n + 1 "
+                       "return {n = n} end";
 
-// Feeds one message to every enabled script.
+// Feeds one message of `topic` to the bindings.
 std::vector<Message> run(ScriptHost &h, const json &payload,
                          const std::string &topic = "a", double t = 1) {
   std::vector<Message> out;
@@ -27,10 +31,12 @@ std::vector<Message> run(ScriptHost &h, const json &payload,
   return out;
 }
 
-ScriptHost host_with(const std::string &name, const std::string &src) {
+// A host with script `name` bound to `input`, writing `~<name>`.
+ScriptHost host_with(const std::string &name, const std::string &src,
+                     const std::string &input = "/a/x") {
   ScriptHost h;
   h.load(name, src);
-  h.set_enabled(name, true);
+  REQUIRE(h.bind(name, input, "~" + name).empty());
   return h;
 }
 
@@ -53,156 +59,232 @@ void write(const fs::path &p, const std::string &s) {
   std::ofstream(p, std::ios::binary) << s;
 }
 
-} // namespace
-
-TEST_CASE("JSON and Lua round trip") {
-  auto h = host_with("id", kIdentity);
-  const json in = {{"obj", {{"a", 1}, {"b", {{"c", "str"}}}}},
-                   {"nums", {1.5, 2.5, 3.5}},
-                   {"ints", {1, 2, 3}},
-                   {"matrix", {{1, 2}, {3, 4}}},
-                   {"flag", true},
-                   {"off", false},
-                   {"s", "hello"},
-                   {"i", 7},
-                   {"f", 0.25}};
-  const auto out = run(h, in);
-  REQUIRE(out.size() == 1);
-  CHECK(out[0].payload == in);
-  CHECK(out[0].payload["i"].is_number_integer());
-  CHECK(out[0].payload["f"].is_number_float());
-  CHECK(out[0].payload["matrix"][1][0] == 3);
+// Makes a scan see the file as changed (mtime resolution can be coarse).
+void touch_later(const fs::path &p) {
+  fs::last_write_time(p, fs::last_write_time(p) + std::chrono::hours(1));
 }
 
-TEST_CASE("outputs: nil, scalar, topic, time") {
-  auto h = host_with("x", "topics={''}\nfunction process(t, m) "
-                          "if m.skip then return nil end return m.n end");
-  CHECK(run(h, {{"skip", true}}).empty());
-  const auto out = run(h, {{"n", 3}});
+} // namespace
+
+TEST_CASE("values in, JSON out") {
+  auto h = host_with("id", kIdentity);
+  for (const json &v : {json(3), json(0.25), json(true), json("str"),
+                        json({1.5, 2.5, 3.5}), json({{1, 2}, {3, 4}})}) {
+    CAPTURE(v);
+    const auto out = run(h, {{"x", v}});
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].payload == json{{"value", v}}); // not an object: `value`
+  }
+  CHECK(run(h, {{"x", 3}})[0].payload["value"].is_number_integer());
+  CHECK(run(h, {{"x", 0.25}})[0].payload["value"].is_number_float());
+
+  auto g = host_with("obj", "function process(x) "
+                            "return {a = x, b = {c = 's', d = {x, x}}} end");
+  CHECK(run(g, {{"x", 2}})[0].payload ==
+        json{{"a", 2}, {"b", {{"c", "s"}, {"d", {2, 2}}}}});
+}
+
+TEST_CASE("outputs: nil, topic, time") {
+  auto h = host_with("o", "function process(x, t) "
+                          "if x < 0 then return nil end return x + t end");
+  CHECK(run(h, {{"x", -1}}).empty());
+  const auto out = run(h, {{"x", 3}}, "a", 10);
   REQUIRE(out.size() == 1);
-  CHECK(out[0].topic == "~x");
-  CHECK(out[0].payload == json{{"value", 3}});
+  CHECK(out[0].topic == "~o");
+  CHECK(out[0].payload == json{{"value", 13.0}});
   CHECK(out[0].recv_time == 42.5);
 }
 
-TEST_CASE("state is kept across calls") {
-  auto h = host_with("c", "topics={''}\nlocal n=0\n"
-                          "function process() n=n+1 return {n=n} end");
-  run(h, {});
-  run(h, {});
-  CHECK(run(h, {})[0].payload["n"] == 3);
-  CHECK(h.scripts()[0].calls == 3);
+TEST_CASE("a binding runs only on its field") {
+  ScriptHost h;
+  h.load("id", kIdentity);
+  for (const char *in : {"/a/x", "/a/arr[1]", "/a/arr", "/a/o/p", "/b/x"})
+    REQUIRE(h.bind("id", in, h.default_output("id", in)).empty());
+  const auto out =
+      run(h, {{"x", 1}, {"y", 2}, {"arr", {5, 6, 7}}, {"o", {{"p", "q"}}}});
+  std::map<std::string, json> got;
+  for (const auto &m : out)
+    got[m.topic] = m.payload["value"];
+  CHECK(got == std::map<std::string, json>{{"~id:a.x", 1},
+                                           {"~id:a.arr.1", 6},
+                                           {"~id:a.arr", {5, 6, 7}},
+                                           {"~id:a.o.p", "q"}});
+  CHECK(run(h, {{"x", 1}}, "b").size() == 1);
+  CHECK(run(h, {{"z", 1}}).empty());       // field not in this message
+  CHECK(run(h, {{"x", 1}}, "~a").empty()); // derived: never an input
+  CHECK(run(h, {{"x", 1}}, "c").empty());  // no binding on this topic
 }
 
-TEST_CASE("topic matching") {
+TEST_CASE("each binding has its own state") {
   ScriptHost h;
-  h.load("m", "topics={'test/+'}\nfunction process() return 1 end");
-  h.load("n", "topics={'other'}\nfunction process() return 1 end");
-  h.load("all", "topics={''}\nfunction process() return 1 end");
-  h.load("none", "function process() return 1 end");
-  for (const char *n : {"m", "n", "all", "none"})
-    h.set_enabled(n, true);
-  const auto names = [&](const std::string &topic) {
-    std::string s;
-    for (const auto &m : run(h, {}, topic))
-      s += m.topic + " ";
-    return s;
+  h.load("c", kCounter);
+  REQUIRE(h.bind("c", "/a/x", "~c1").empty());
+  REQUIRE(h.bind("c", "/a/y", "~c2").empty());
+  run(h, {{"x", 0}});
+  run(h, {{"x", 0}});
+  const auto out = run(h, {{"x", 0}, {"y", 0}});
+  REQUIRE(out.size() == 2);
+  CHECK(out[0].payload["n"] == 3);
+  CHECK(out[1].payload["n"] == 1);
+  CHECK(h.bindings()[0].calls == 3);
+  CHECK(h.bindings()[1].calls == 1);
+}
+
+TEST_CASE("output names") {
+  ScriptHost h;
+  CHECK(h.output_error("~ok:name.1").empty());
+  CHECK_FALSE(h.output_error("").empty());
+  CHECK_FALSE(h.output_error("~").empty());
+  CHECK_FALSE(h.output_error("plain").empty());
+  CHECK_FALSE(h.output_error("~a/b").empty());
+  CHECK_FALSE(h.output_error("~a[0]").empty());
+  CHECK(h.default_output("fft", "/testsource/accel[0]") ==
+        "~fft:testsource.accel.0");
+  CHECK(h.default_output("s", "/t/a/b") == "~s:t.a.b");
+  CHECK_FALSE(h.bind("s", "/t/a", "bad").empty());
+  CHECK(h.bindings().empty());
+  REQUIRE(h.bind("s", "/t/a", "~s:t.a").empty());
+  CHECK(h.output_error("~s:t.a").find("already used") != std::string::npos);
+  CHECK(h.default_output("s", "/t/a") == "~s:t.a-2"); // made unique
+  CHECK_FALSE(h.bind("s", "/t/b", "~s:t.a").empty());
+  h.unbind("~s:t.a");
+  CHECK(h.bindings().empty());
+}
+
+TEST_CASE("load errors") {
+  ScriptHost h;
+  const auto error = [&](const std::string &name, const std::string &src) {
+    h.load(name, src);
+    for (const auto &s : h.scripts())
+      if (s.name == name)
+        return s.error;
+    return std::string("not loaded");
   };
-  CHECK(names("test/a") == "~all ~m ");
-  CHECK(names("other") == "~all ~n ");
-  CHECK(names("~x").empty());
+  CHECK(error("bad", "function process(").find("bad.lua:") !=
+        std::string::npos);
+  CHECK(error("nop", "x = 1").find("no process()") != std::string::npos);
+  CHECK(error("old", "topics = {'a'}\nfunction process(t, m) end")
+            .find("no longer used") != std::string::npos);
+  CHECK(error("kind", "accepts = {'number', 'vector'}\nfunction process() end")
+            .find("'vector'") != std::string::npos);
+  CHECK_FALSE(error("type", "accepts = 3\nfunction process() end").empty());
+  // a binding to a broken script waits, stopped
+  REQUIRE(h.bind("bad", "/a/x", "~b").empty());
+  CHECK_FALSE(h.bindings()[0].L);
+  CHECK(h.bindings()[0].error.find("does not load") != std::string::npos);
+  CHECK(run(h, {{"x", 1}}).empty());
 }
 
-TEST_CASE("syntax error") {
+TEST_CASE("accepts") {
   ScriptHost h;
-  h.load("bad", "function process(");
-  const auto &s = h.scripts()[0];
-  CHECK(s.error.find("bad.lua:") != std::string::npos);
-  CHECK_FALSE(s.L);
-  h.set_enabled("bad", true);
-  CHECK_FALSE(h.scripts()[0].enabled);
-  h.load("nop", "x = 1");
-  CHECK(h.scripts()[1].error.find("no process()") != std::string::npos);
+  h.load("any", kIdentity);
+  h.load("num", "accepts = 'number'\nfunction process() end");
+  h.load("two", "accepts = {'array', 'matrix'}\nfunction process() end");
+  const auto &s = h.scripts();
+  CHECK(s[0].accepts_kind(Kind::String));
+  CHECK_FALSE(s[0].accepts_kind(Kind::Other));
+  CHECK(s[1].accepts_kind(Kind::Number));
+  CHECK_FALSE(s[1].accepts_kind(Kind::Bool));
+  CHECK(s[2].accepts_kind(Kind::Matrix));
+  CHECK_FALSE(s[2].accepts_kind(Kind::Number));
 }
 
-TEST_CASE("runtime error disables, enabling clears") {
-  auto h =
-      host_with("r", "topics={''}\n\nfunction process() error('boom') end");
-  CHECK(run(h, {}).empty());
-  const auto &s = h.scripts()[0];
-  CHECK(s.error.find("r.lua:3:") != std::string::npos);
-  CHECK(s.error.find("boom") != std::string::npos);
-  CHECK_FALSE(s.enabled);
-  h.set_enabled("r", true);
-  CHECK(h.scripts()[0].enabled);
-  CHECK(h.scripts()[0].error.empty());
+TEST_CASE("runtime error disables the binding, enabling restarts it") {
+  auto h = host_with("r", "local n = 0\n\nfunction process(x) n = n + 1 "
+                          "if x < 0 then error('boom') end return n end");
+  run(h, {{"x", 1}});
+  CHECK(run(h, {{"x", -1}}).empty());
+  const auto &b = h.bindings()[0];
+  CHECK(b.error.find("r.lua:3:") != std::string::npos);
+  CHECK(b.error.find("boom") != std::string::npos);
+  CHECK_FALSE(b.enabled);
+  CHECK(run(h, {{"x", 1}}).empty()); // off
+  h.set_enabled("~r", true);
+  CHECK(h.bindings()[0].enabled);
+  CHECK(h.bindings()[0].error.empty());
+  CHECK(run(h, {{"x", 1}})[0].payload["value"] == 1); // fresh state
 }
 
 TEST_CASE("instruction budget") {
-  auto h = host_with("loop", "topics={''}\nfunction process() "
-                             "while true do end end");
+  auto h = host_with("loop", "function process() while true do end end");
   const auto t0 = std::chrono::steady_clock::now();
-  run(h, {});
+  run(h, {{"x", 1}});
   CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
-  CHECK(h.scripts()[0].error.find("instruction budget") != std::string::npos);
-  CHECK_FALSE(h.scripts()[0].enabled);
+  CHECK(h.bindings()[0].error.find("instruction budget") != std::string::npos);
+  CHECK_FALSE(h.bindings()[0].enabled);
   ScriptHost g;
   g.load("top", "while true do end function process() end");
   CHECK(g.scripts()[0].error.find("instruction budget") != std::string::npos);
 }
 
 TEST_CASE("a cyclic table is cut at the depth limit, without an error") {
-  auto h = host_with("cyc", "topics={''}\nfunction process() "
+  auto h = host_with("cyc", "function process() "
                             "local t = {x = 1} t.t = t return t end");
-  const auto out = run(h, {});
+  const auto out = run(h, {{"x", 1}});
   REQUIRE(out.size() == 1);
   CHECK(out[0].payload["x"] == 1);
   CHECK(out[0].payload["t"]["t"]["x"] == 1);
-  CHECK(h.scripts()[0].error.empty());
-  CHECK(h.scripts()[0].enabled);
+  CHECK(h.bindings()[0].error.empty());
+  CHECK(h.bindings()[0].enabled);
 }
 
 TEST_CASE("sandbox") {
   auto h = host_with(
-      "sb", "topics={''}\nfunction process() return {ok = io == nil and "
+      "sb", "function process() return {ok = io == nil and "
             "os.execute == nil and require == nil and dofile == nil and "
             "type(os.clock()) == 'number'} end");
-  const auto out = run(h, {});
+  const auto out = run(h, {{"x", 1}});
   REQUIRE(out.size() == 1);
   CHECK(out[0].payload["ok"] == true);
 }
 
-TEST_CASE("reload keeps enabled") {
-  auto h = host_with("k", kIdentity);
-  h.load("k", "topics={''}\nfunction process() return 5 end");
-  CHECK(h.enabled() == std::vector<std::string>{"k"});
-  CHECK(run(h, {})[0].payload["value"] == 5);
-  CHECK(h.scripts()[0].calls == 1);
+TEST_CASE("reload restarts the bindings, keeping enabled") {
+  ScriptHost h;
+  h.load("k", kCounter);
+  REQUIRE(h.bind("k", "/a/x", "~on").empty());
+  REQUIRE(h.bind("k", "/a/x", "~off", false).empty());
+  run(h, {{"x", 1}});
+  run(h, {{"x", 1}});
+  h.load("k", "local n = 10\nfunction process() n = n + 1 "
+              "return {n = n} end");
+  const auto out = run(h, {{"x", 1}});
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].topic == "~on");
+  CHECK(out[0].payload["n"] == 11);
+  CHECK(h.bindings()[0].calls == 1);
+  CHECK_FALSE(h.bindings()[1].enabled);
 }
 
-TEST_CASE("scan") {
+TEST_CASE("scan: load, reload on change, script gone and back") {
   TempDir d;
   ScriptHost h;
   h.scan({d.p / "missing"});
   CHECK(h.scripts().empty());
-  h.load("inline", kIdentity);
   const auto file = d.p / "one.lua";
-  write(file, "topics={''}\nfunction process() return 1 end");
+  write(file, "function process() return 1 end");
   write(d.p / "note.txt", "x");
   h.scan({d.p});
-  REQUIRE(h.scripts().size() == 2);
-  CHECK(h.scripts()[1].name == "one");
-  CHECK(h.scripts()[1].error.empty());
+  REQUIRE(h.scripts().size() == 1);
+  CHECK(h.scripts()[0].name == "one");
+  CHECK(h.scripts()[0].ok());
+  REQUIRE(h.bind("one", "/a/x", "~one").empty());
+  CHECK(run(h, {{"x", 0}})[0].payload["value"] == 1);
 
   write(file, "function process(");
-  fs::last_write_time(file, fs::last_write_time(file) + std::chrono::hours(1));
+  touch_later(file);
   h.scan({d.p});
-  CHECK_FALSE(h.scripts()[1].error.empty());
+  CHECK_FALSE(h.scripts()[0].ok());
+  CHECK(run(h, {{"x", 0}}).empty()); // stopped with its script
 
   fs::remove(file);
   h.scan({d.p});
-  REQUIRE(h.scripts().size() == 1);
-  CHECK(h.scripts()[0].name == "inline");
+  CHECK(h.scripts().empty());
+  REQUIRE(h.bindings().size() == 1); // kept, waiting
+  CHECK(h.bindings()[0].error.find("not found") != std::string::npos);
+
+  write(file, "function process() return 2 end");
+  h.scan({d.p});
+  CHECK(run(h, {{"x", 0}})[0].payload["value"] == 2);
 }
 
 TEST_CASE("scan: several folders, name clash, removed folder") {
@@ -210,29 +292,158 @@ TEST_CASE("scan: several folders, name clash, removed folder") {
   const auto a = d.p / "a", b = d.p / "b";
   fs::create_directories(a);
   fs::create_directories(b);
-  write(a / "s.lua", "topics={''}\nfunction process() return 1 end");
-  write(b / "s.lua", "topics={''}\nfunction process() return 2 end");
-  write(b / "t.lua", "topics={''}\nfunction process() return 3 end");
+  write(a / "s.lua", kCounter);
+  write(b / "s.lua", "function process() return 2 end");
+  write(b / "t.lua", "function process() return 3 end");
   ScriptHost h;
   h.scan({a, b});
   REQUIRE(h.scripts().size() == 3); // sorted by path: a/s, b/s, b/t
-  CHECK(h.scripts()[0].L);
-  CHECK_FALSE(h.scripts()[1].L); // same name as a/s: not loaded
+  CHECK(h.scripts()[0].ok());
   CHECK(h.scripts()[1].error.find("already used") != std::string::npos);
-  h.set_enabled("s", true);
-  CHECK(h.scripts()[0].enabled);
-  CHECK(run(h, {})[0].payload["value"] == 1);
+  REQUIRE(h.bind("s", "/a/x", "~s").empty());
+  run(h, {{"x", 0}});
+  h.scan({a, b}); // the losing b/s is retried: the binding keeps its state
+  CHECK(run(h, {{"x", 0}})[0].payload["n"] == 2);
 
-  h.scan({b}); // folder a removed: a/s dropped, b/s loads on the next scan
+  h.scan({b}); // folder a removed: binding stopped, b/s loads next scan
   REQUIRE(h.scripts().size() == 2);
   h.scan({b});
-  CHECK(h.scripts()[0].L);
-  CHECK(h.scripts()[0].error.empty());
+  CHECK(h.scripts()[0].ok());
+  CHECK(run(h, {{"x", 0}})[0].payload["value"] == 2);
+}
+
+TEST_CASE("dash.parse_iso_date") {
+  auto h =
+      host_with("d", "function process(x) return {t = dash.parse_iso_date(x), "
+                     "bad = dash.parse_iso_date('yesterday') == nil} end");
+  for (const char *s : {"2024-06-01T12:34:56.5Z", "2024-06-01T14:34:56.5+02:00",
+                        "2024-06-01 12:34:56.5"}) {
+    CAPTURE(s);
+    const auto out = run(h, {{"x", s}});
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].payload["t"].get<double>() == 1717245296.5);
+    CHECK(out[0].payload["bad"] == true);
+  }
+  auto g = host_with("e", "function process() dash.parse_iso_date() end");
+  run(g, {{"x", 0}});
+  CHECK(g.bindings()[0].error.find("bad argument #1") != std::string::npos);
+}
+
+TEST_CASE("dash.acf") {
+  auto h = host_with(
+      "a",
+      "function process()\n"
+      "local t, v, c = {}, {}, {}\n"
+      "for i = 0, 9 do t[#t+1] = i / 10 v[#v+1] = (-1)^i c[#c+1] = 2 end\n"
+      "local a, b = dash.acf(t, v), dash.acf(t, v, 100)\n"
+      "return {lag = a.lag, r = a.r, n_clamped = #b.r, "
+      "constant = dash.acf(t, c) == nil, short = dash.acf({1}, {1}) == nil}\n"
+      "end");
+  const auto out = run(h, {{"x", 0}});
+  REQUIRE(out.size() == 1);
+  const auto &p = out[0].payload;
+  REQUIRE(p["r"].size() == 6); // default maxlag: half the samples
+  CHECK(p["r"][0].get<double>() == doctest::Approx(1));
+  CHECK(p["r"][1].get<double>() == doctest::Approx(-0.9)); // alternating
+  CHECK(p["lag"][5].get<double>() == doctest::Approx(0.5));
+  CHECK(p["n_clamped"] == 10); // at most n - 1 lags
+  CHECK(p["constant"] == true);
+  CHECK(p["short"] == true);
+  for (const char *bad : {"dash.acf({1,2},{1})", "dash.acf({1,2},{1,2},-1)",
+                          "dash.acf({1,'x'},{1,2})"}) {
+    CAPTURE(bad);
+    auto g = host_with("g", std::string("function process() ") + bad + " end");
+    run(g, {{"x", 0}});
+    CHECK_FALSE(g.bindings()[0].error.empty());
+  }
+}
+
+TEST_CASE("dash.window") {
+  auto h = host_with(
+      "w", "local w = dash.window(3)\n"
+           "function process(x, t)\n"
+           "w:push(t, x)\n"
+           "return {t = w:times(), v = w:values(), n = #w, size = w:size(), "
+           "full = w:full(), count = w:count()}\nend");
+  const auto at = [&](int i) {
+    return run(h, {{"x", i * 10}}, "a", i)[0].payload;
+  };
+  auto p = at(1);
+  CHECK(p["v"] == json({10}));
+  CHECK(p["full"] == false);
+  at(2);
+  p = at(3);
+  CHECK(p["v"] == json({10, 20, 30}));
+  CHECK(p["full"] == true);
+  p = at(4); // wraps: oldest dropped, still oldest first
+  CHECK(p["t"] == json({2.0, 3.0, 4.0}));
+  CHECK(p["v"] == json({20, 30, 40}));
+  p = at(5);
+  CHECK(p["v"] == json({30, 40, 50}));
+  CHECK(p["n"] == 3);
+  CHECK(p["size"] == 3);
+  CHECK(p["count"] == 5);
+
+  auto c = host_with("c", "function process() local w = dash.window(2) "
+                          "w:push(1, 1) w:push(2, 2) w:clear() "
+                          "return {n = #w, v = #w:values()} end");
+  CHECK(run(c, {{"x", 0}})[0].payload == json{{"n", 0}, {"v", 0}});
+  for (const char *bad :
+       {"dash.window(0)", "dash.window(1.5)", "dash.window()"}) {
+    CAPTURE(bad);
+    auto g = host_with("g", std::string("function process() ") + bad + " end");
+    run(g, {{"x", 0}});
+    CHECK(g.bindings()[0].error.find("positive integer") != std::string::npos);
+  }
+}
+
+TEST_CASE("dash rotations") {
+  auto h = host_with(
+      "r",
+      "function process()\n"
+      "local q = dash.euler_to_quat(0, 0, 90)\n"
+      "local r, p, y = dash.quat_to_euler({2, 0, 0, 0})\n" // not unit
+      "local a, b, c = dash.quat_to_euler(dash.euler_to_quat(10, -20, 30))\n"
+      "return {q = q, e = {r, p, y}, back = {a, b, c}}\nend");
+  const auto out = run(h, {{"x", 0}});
+  REQUIRE(out.size() == 1);
+  const auto &p = out[0].payload;
+  const double s = std::sqrt(0.5);
+  CHECK(p["q"][0].get<double>() == doctest::Approx(s));
+  CHECK(p["q"][3].get<double>() == doctest::Approx(s));
+  CHECK(p["q"][1].get<double>() == doctest::Approx(0));
+  for (int i = 0; i < 3; ++i)
+    CHECK(p["e"][i].get<double>() == doctest::Approx(0));
+  CHECK(p["back"][0].get<double>() == doctest::Approx(10));
+  CHECK(p["back"][1].get<double>() == doctest::Approx(-20));
+  CHECK(p["back"][2].get<double>() == doctest::Approx(30));
+  for (const char *bad :
+       {"dash.quat_to_euler({1, 0, 0})", "dash.quat_to_euler({0, 0, 0, 0})",
+        "dash.euler_to_quat(1, 2)"}) {
+    CAPTURE(bad);
+    auto g = host_with("g", std::string("function process() ") + bad + " end");
+    run(g, {{"x", 0}});
+    CHECK(g.bindings()[0].error.find("dash.") != std::string::npos);
+  }
+}
+
+TEST_CASE("print keeps the last line for the Scripts panel") {
+  auto h = host_with("p", "print('loaded')\n"
+                          "function process(x) if x > 0 then "
+                          "print('x is', x, true, nil) end end");
+  CHECK(h.bindings()[0].printed == "loaded"); // top level
+  run(h, {{"x", 0}});
+  CHECK(h.bindings()[0].printed == "loaded"); // no print: kept
+  run(h, {{"x", 2}});
+  CHECK(h.bindings()[0].printed == "x is\t2\ttrue\tnil");
+  h.set_enabled("~p", false);
+  h.set_enabled("~p", true); // restart: the top level prints again
+  CHECK(h.bindings()[0].printed == "loaded");
 }
 
 TEST_CASE("dash.fft finds a sine") {
   auto h = host_with(
-      "f", "topics={''}\nfunction process()\n"
+      "f", "function process()\n"
            "local t, v = {}, {}\n"
            "for i = 0, 255 do t[#t+1] = i / 100 "
            "v[#v+1] = math.sin(2 * math.pi * 5 * i / 100) end\n"
@@ -240,16 +451,15 @@ TEST_CASE("dash.fft finds a sine") {
            "local k = 1\n"
            "for i = 1, #s.amp do if s.amp[i] > s.amp[k] then k = i end end\n"
            "return {peak = s.f[k], n = #s.f, same = #s.f == #s.amp}\nend");
-  const auto out = run(h, {});
+  const auto out = run(h, {{"x", 0}});
   REQUIRE(out.size() == 1);
   CHECK(out[0].payload["peak"].get<double>() ==
         doctest::Approx(5).epsilon(0.1));
   CHECK(out[0].payload["same"] == true);
 
-  h.load("g", "topics={''}\nfunction process() dash.fft({1,2,3,4},{1}) end");
-  h.set_enabled("g", true);
-  run(h, {});
-  CHECK(h.scripts()[1].error.find("same length") != std::string::npos);
+  auto g = host_with("g", "function process() dash.fft({1,2,3,4},{1}) end");
+  run(g, {{"x", 0}});
+  CHECK(g.bindings()[0].error.find("same length") != std::string::npos);
 }
 
 namespace {
@@ -257,6 +467,8 @@ namespace {
 std::vector<std::pair<std::string, std::string>> examples() {
   std::vector<std::pair<std::string, std::string>> v;
   for (const auto &e : fs::directory_iterator(MADS_DASH_EXAMPLES_DIR)) {
+    if (e.path().extension() != ".lua")
+      continue;
     std::ifstream in(e.path());
     std::ostringstream src;
     src << in.rdbuf();
@@ -264,63 +476,80 @@ std::vector<std::pair<std::string, std::string>> examples() {
   }
   return v;
 }
+
+std::string example(const std::string &file) {
+  for (const auto &[f, code] : examples())
+    if (f == file)
+      return code;
+  FAIL("missing example " << file);
+  return {};
+}
+
+json testsource_msg(int i, double t) {
+  const double w = 2 * std::numbers::pi * t;
+  const char *states[] = {"idle", "run", "hold"};
+  return {{"accel", {std::sin(w), std::sin(2 * w), std::sin(3 * w)}},
+          {"pose", {std::cos(w), std::sin(w), 0.5, 0.9, 0.0, 0.0, 0.43}},
+          {"angles", {30 * std::sin(w), 20, -45}},
+          {"state", states[(i / 50) % 3]},
+          {"counter", i}};
+}
 } // namespace
 
-TEST_CASE("example scripts run on testsource-like messages") {
-  const auto &ex = examples();
-  REQUIRE(ex.size() >= 5);
+TEST_CASE("example scripts run on the fields they are meant for") {
+  // every example, with the testsource-like field(s) it is run on
+  const std::map<std::string, std::vector<std::string>> inputs = {
+      {"smooth.lua", {"/testsource/accel", "/testsource/accel[0]"}},
+      {"euler.lua", {"/testsource/pose"}},
+      {"quaternion.lua", {"/testsource/angles"}},
+      {"fft_curve.lua", {"/testsource/accel[0]"}},
+      {"spectrogram.lua", {"/testsource/accel[0]"}},
+      {"autocorr.lua", {"/testsource/accel[0]"}},
+      {"state_code.lua", {"/testsource/state"}}};
+  const auto ex = examples();
+  REQUIRE(ex.size() == inputs.size());
   for (const auto &[file, code] : ex) {
     CAPTURE(file);
+    REQUIRE(inputs.contains(file));
     std::string name = file;
     name.erase(name.size() - 4);
-    ScriptHost h;
-    h.load(name, code);
-    h.set_enabled(name, true);
-    REQUIRE(h.scripts()[0].error.empty());
-    const char *states[] = {"idle", "run", "hold"};
-    std::size_t outputs = 0;
-    for (int i = 0; i < 200; ++i) {
-      const double t = 1000 + i * 0.01, w = 2 * std::numbers::pi * t;
-      const json msg = {
-          {"accel", {std::sin(w), std::sin(2 * w), std::sin(3 * w)}},
-          {"position", {std::cos(w), std::sin(w), 0.5}},
-          {"pose", {std::cos(w), std::sin(w), 0.5, 0.9, 0.0, 0.0, 0.43}},
-          {"xy", {{"x", {0, 1, 2}}, {"y", {0, 1, 0}}}},
-          {"map", {{1, 2}, {3, 4}}},
-          {"state", states[(i / 50) % 3]},
-          {"alarm", i % 7 == 0},
-          {"counter", i}};
-      std::vector<Message> out;
-      h.on_message({"testsource", msg, t}, t, out);
-      CAPTURE(i);
+    for (const auto &in : inputs.at(file)) {
+      CAPTURE(in);
+      ScriptHost h;
+      h.load(name, code);
       REQUIRE(h.scripts()[0].error.empty());
-      for (const auto &m : out)
-        CHECK(m.topic == "~" + name);
-      outputs += out.size();
+      // the menu offers it for this field's kind
+      mads_dash::data::flatten(
+          "/testsource", testsource_msg(0, 0),
+          [&](const std::string &path, const json &v) {
+            if (path == in)
+              CHECK(h.scripts()[0].accepts_kind(mads_dash::data::kind_of(v)));
+          });
+      REQUIRE(h.bind(name, in, "~out").empty());
+      std::size_t outputs = 0;
+      for (int i = 0; i < 200; ++i) {
+        const double t = 1000 + i * 0.01;
+        std::vector<Message> out;
+        h.on_message({"testsource", testsource_msg(i, t), t}, t, out);
+        CAPTURE(i);
+        REQUIRE(h.bindings()[0].error.empty());
+        outputs += out.size();
+      }
+      CHECK(outputs > 0);
     }
-    CHECK(outputs > 0);
   }
 }
 
 TEST_CASE("autocorr example: a sine's autocorrelation is a cosine") {
-  const auto &ex = examples();
-  auto it = std::find_if(ex.begin(), ex.end(), [](const auto &e) {
-    return std::string(e.first) == "autocorr.lua";
-  });
-  REQUIRE(it != ex.end());
-  ScriptHost h;
-  h.load("autocorr", it->second);
-  h.set_enabled("autocorr", true);
+  auto h = host_with("autocorr", example("autocorr.lua"), "/t/v");
   std::vector<Message> out;
   const double f = 2.0, dt = 0.01; // 2 Hz sampled at 100 Hz: period 50 samples
   for (int i = 0; i < 128; ++i) {
     const double t = 1000 + i * dt;
-    h.on_message({"testsource",
-                  {{"accel", {std::sin(2 * std::numbers::pi * f * t), 0, 0}}},
-                  t},
-                 t, out);
+    h.on_message({"t", {{"v", std::sin(2 * std::numbers::pi * f * t)}}, t}, t,
+                 out);
   }
-  REQUIRE(h.scripts()[0].error.empty());
+  REQUIRE(h.bindings()[0].error.empty());
   REQUIRE(out.size() == 1);
   const auto &x = out[0].payload["acf"]["x"], &y = out[0].payload["acf"]["y"];
   REQUIRE(x.size() == 65);
@@ -332,38 +561,56 @@ TEST_CASE("autocorr example: a sine's autocorrelation is a cosine") {
 }
 
 TEST_CASE("quaternion example inverts euler example") {
-  const auto ex = examples();
-  auto code = [&](const std::string &file) {
-    auto it = std::find_if(ex.begin(), ex.end(),
-                           [&](const auto &e) { return e.first == file; });
-    REQUIRE(it != ex.end());
-    return it->second;
-  };
-  ScriptHost q, e;
-  q.load("quaternion", code("quaternion.lua"));
-  q.set_enabled("quaternion", true);
-  e.load("euler", code("euler.lua"));
-  e.set_enabled("euler", true);
-  const double a[][3] = {{0.3, -0.5, 0.8}, {-0.9, 0.9, -0.2}, {0, 0, 0}};
+  auto q = host_with("quaternion", example("quaternion.lua"), "/t/angles");
+  auto e = host_with("euler", example("euler.lua"), "/t/q");
+  auto p = host_with("euler", example("euler.lua"), "/t/pose");
+  const double a[][3] = {{27, -22.5, 144}, {-81, 40.5, -36}, {0, 0, 0}};
   for (const auto &v : a) {
-    std::vector<Message> qo, eo;
-    q.on_message({"testsource",
-                  {{"accel", {v[0], v[1], v[2]}}, {"position", {1, 2, 3}}},
-                  0},
-                 0, qo);
+    std::vector<Message> qo, eo, po;
+    q.on_message({"t", {{"angles", {v[0], v[1], v[2]}}}, 0}, 0, qo);
     REQUIRE(qo.size() == 1);
-    const auto &pose = qo[0].payload["pose"];
-    REQUIRE(pose.size() == 7);
+    const auto &qv = qo[0].payload["q"];
+    REQUIRE(qv.size() == 4);
     double n = 0;
-    for (int i = 3; i < 7; ++i)
-      n += pose[i].get<double>() * pose[i].get<double>();
+    for (const auto &c : qv)
+      n += c.get<double>() * c.get<double>();
     CHECK(n == doctest::Approx(1)); // unit quaternion
-    e.on_message({"testsource", {{"pose", pose}}, 0}, 0, eo);
+    e.on_message({"t", {{"q", qv}}, 0}, 0, eo);
     REQUIRE(eo.size() == 1);
-    CHECK(eo[0].payload["roll"].get<double>() == doctest::Approx(v[0] * 90));
-    CHECK(eo[0].payload["pitch"].get<double>() == doctest::Approx(v[1] * 45));
-    CHECK(eo[0].payload["yaw"].get<double>() == doctest::Approx(v[2] * 180));
-    CHECK(eo[0].payload["pos"] == json({1, 2, 3}));
+    CHECK(eo[0].payload["roll"].get<double>() == doctest::Approx(v[0]));
+    CHECK(eo[0].payload["pitch"].get<double>() == doctest::Approx(v[1]));
+    CHECK(eo[0].payload["yaw"].get<double>() == doctest::Approx(v[2]));
+    CHECK_FALSE(eo[0].payload.contains("pos"));
+    // the same quaternion in a pose, with a position
+    json pose = {1, 2, 3};
+    for (const auto &c : qv)
+      pose.push_back(c);
+    p.on_message({"t", {{"pose", pose}}, 0}, 0, po);
+    REQUIRE(po.size() == 1);
+    CHECK(po[0].payload["pos"] == json({1, 2, 3}));
+    CHECK(po[0].payload["yaw"].get<double>() == doctest::Approx(v[2]));
+  }
+}
+
+TEST_CASE("the scripts README documents every dash function and example") {
+  std::ifstream in(fs::path(MADS_DASH_EXAMPLES_DIR) / "README.md");
+  std::ostringstream readme;
+  readme << in.rdbuf();
+  REQUIRE_FALSE(readme.str().empty());
+  auto h = host_with("names", "function process() local n = {} "
+                              "for k in pairs(dash) do n[#n+1] = k end "
+                              "return {n = n} end");
+  const auto out = run(h, {{"x", 0}});
+  REQUIRE(out.size() == 1);
+  REQUIRE(out[0].payload["n"].size() >= 3);
+  for (const auto &name : out[0].payload["n"]) {
+    CAPTURE(name);
+    CHECK(readme.str().find("`dash." + name.get<std::string>() + "(") !=
+          std::string::npos);
+  }
+  for (const auto &[file, code] : examples()) {
+    CAPTURE(file);
+    CHECK(readme.str().find("`" + file + "`") != std::string::npos);
   }
 }
 

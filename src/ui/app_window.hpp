@@ -73,6 +73,7 @@ private:
   script::ScriptHost _scripts;
   std::vector<std::filesystem::path> _script_folders; ///< Scripts panel
   std::vector<data::Message> _derived; ///< script outputs, reused per frame
+  char _bind_output[128] = {}; ///< output topic typed in Run script > name
   unsigned int _sources_dock = 0;      ///< the Scripts panel docks here
   /// (topic, time field) chosen in a tree menu, applied after the tree is
   /// drawn: set_time_field() erases keypaths the tree is iterating over.

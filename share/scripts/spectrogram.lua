@@ -1,18 +1,13 @@
--- Spectrogram of accel[1]: every 16 samples the spectrum of the last 128
--- samples becomes a new row of a 64-row matrix. Show ~spectrogram/waterfall
--- in a Heatmap.
-topics = {"testsource"}
+-- Spectrogram of a number: every 16 samples the spectrum of the last 128
+-- samples becomes a new row of a 64-row matrix. Show waterfall in a Heatmap.
+accepts = "number"
 
 local N, EVERY, ROWS = 128, 16, 64
-local ts, vs, rows, n = {}, {}, {}, 0
+local w, rows = dash.window(N), dash.window(ROWS)
 
-function process(_, m, t)
-  if not m.accel then return nil end
-  ts[#ts + 1], vs[#vs + 1] = t, m.accel[1]
-  if #ts > N then table.remove(ts, 1); table.remove(vs, 1) end
-  n = n + 1
-  if #ts < N or n % EVERY ~= 0 then return nil end
-  rows[#rows + 1] = dash.fft(ts, vs).amp
-  if #rows > ROWS then table.remove(rows, 1) end
-  return {waterfall = rows}
+function process(x, t)
+  w:push(t, x)
+  if not w:full() or w:count() % EVERY ~= 0 then return nil end
+  rows:push(t, dash.fft(w:times(), w:values()).amp)
+  return {waterfall = rows:values()}
 end

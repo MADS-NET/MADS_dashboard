@@ -33,7 +33,7 @@ after = "broker"
 
 
 [dashboard]
-command = "mads dashboard"
+command = "mads dashboard -v"
 enabled = false
 
 [bag_1]
