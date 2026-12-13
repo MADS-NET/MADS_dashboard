@@ -157,6 +157,13 @@ target_compile_definitions(dash_hdf5 INTERFACE H5_BUILT_AS_STATIC_LIB)
 file(GLOB _lua_sources ${mads_dash_lua_SOURCE_DIR}/*.c)
 list(FILTER _lua_sources EXCLUDE REGEX "/(lua|luac|onelua|ltests)\\.c$")
 add_library(dash_lua STATIC ${_lua_sources})
+# siglua: signal processing for scripts (global `sig`), bound to dash_lua
+FetchContent_Declare(mads_dash_siglua
+  GIT_REPOSITORY https://github.com/pbosetti/siglua.git
+  GIT_TAG main
+  GIT_SHALLOW TRUE)
+set(SIGLUA_LUA_TARGET dash_lua)
+FetchContent_MakeAvailable(mads_dash_siglua)
 set_target_properties(dash_lua PROPERTIES LINKER_LANGUAGE C)
 target_include_directories(dash_lua SYSTEM PUBLIC ${mads_dash_lua_SOURCE_DIR})
 if(UNIX) # POSIX only, no dlopen: scripts never load C modules

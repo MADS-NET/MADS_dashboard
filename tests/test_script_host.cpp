@@ -649,3 +649,23 @@ TEST_CASE("load_script_folders always lists the default folder first") {
   set(saved);
   fs::remove_all(tmp);
 }
+
+TEST_CASE("sig library (siglua)") {
+  auto h = host_with("s", "local f = sig.butter{fc = 1, fs = 100, order = 4}\n"
+                          "local st = sig.stats()\n"
+                          "function process(x, t)\n"
+                          "  st:push(x)\n"
+                          "  return {lp = f:push(x), mean = st:mean(), "
+                          "v = f:push({x, x})}\n"
+                          "end");
+  std::vector<Message> out;
+  for (int i = 0; i < 5; ++i)
+    out = run(h, {{"x", 3.0}});
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].payload["lp"].get<double>() == doctest::Approx(3.0));
+  CHECK(out[0].payload["mean"].get<double>() == doctest::Approx(3.0));
+  CHECK(out[0].payload["v"].size() == 2);
+  auto bad = host_with("b", "function process(x) sig.butter{fs = 100} end");
+  run(bad, {{"x", 1}});
+  CHECK(bad.bindings()[0].error.find("fc") != std::string::npos);
+}

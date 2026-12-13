@@ -10,6 +10,7 @@ extern "C" {
 #include "lua.h"
 #include "lualib.h"
 }
+#include <siglua/siglua.h>
 
 #include <algorithm>
 #include <chrono>
@@ -400,6 +401,8 @@ void open_libs(lua_State *L) {
       (lua_pushvalue(L, -2), lua_pcall(L, 1, 0, 0)))
     lua_pop(L, 1); // cannot fail (tested); without it `dash` lacks those
   lua_setglobal(L, "dash");
+  luaL_requiref(L, "sig", luaopen_siglua, 1);
+  lua_pop(L, 1);
 }
 
 // Compiles and runs the chunk, reads `accepts`; returns an error or "".

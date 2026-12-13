@@ -107,7 +107,7 @@ file(READ ${_logo} _logo_hex HEX)
 string(REGEX REPLACE "(..)" "0x\\1," _logo_hex "${_logo_hex}")
 file(CONFIGURE OUTPUT generated/ui/mads_logo.inc CONTENT "${_logo_hex}")
 target_link_libraries(mads_dash_ui PUBLIC mads_dash_core dash_imgui)
-target_link_libraries(mads_dash_ui PRIVATE dash_lua)
+target_link_libraries(mads_dash_ui PRIVATE dash_lua siglua_lua)
 # Default scripts folder, where the example scripts are installed. At runtime
 # the prefix comes from the executable's location (net::prefix_path), as
 # installers are relocated; this build-time path is only the fallback for
