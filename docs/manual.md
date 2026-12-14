@@ -141,7 +141,7 @@ Right-click a field to see:
 - **No view for this kind of data**: shown when no view accepts the kind.
 - **Run script ▸ <script>**: runs a script on the field, writing a derived `~` topic (section 8.1). Not on derived topics.
 
-Right-click a topic name (the top node of its tree) to see its current time field. If it is not the MADS timecode, **Use MADS timecode as time** appears.
+Right-click a topic name (the top node of its tree) to see its current time field. If it is not the MADS timecode, **Use MADS timecode as time** appears. On a derived `~` topic, **Remove** stops the script run that writes it and drops its data (section 8.1).
 
 Right-click a node that has exactly two array fields of equal length, such as `xy` with `x` and `y`, to get **New XY curve view** (section 7.5).
 
@@ -289,7 +289,8 @@ The same script can run on several fields at once. Each run has its own output t
 - The run starts at once and is listed in the Scripts panel under its script, with:
   - a checkbox to pause and resume it (resuming restarts its state);
   - the number of calls and the mean time per call;
-  - **x** to stop and remove it. The data it already produced stay until they leave the buffer or you clear the data.
+  - **x** to stop and remove it, with its output topic and data.
+- To remove a run from the Sources tree, right-click its `~` topic and choose **Remove**.
 - Runs are saved in the session and in layout files (section 9).
 - Derived `~` topics cannot be the input of a script, so scripts cannot feed each other in a loop.
 

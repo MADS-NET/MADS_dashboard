@@ -115,6 +115,19 @@ TEST_CASE("a binding runs only on its field") {
   CHECK(run(h, {{"x", 1}}, "c").empty());  // no binding on this topic
 }
 
+TEST_CASE("a binding on a topic with '/' (dev/sensors)") {
+  ScriptHost h;
+  h.load("id", kIdentity);
+  const std::string in = "/Nesso-D948/sensors/acc[2]";
+  CHECK(h.default_output("id", in) == "~id:Nesso-D948.sensors.acc.2");
+  REQUIRE(h.bind("id", in, h.default_output("id", in)).empty());
+  const auto out =
+      run(h, {{"acc", {0.01, -0.004, 0.99}}}, "Nesso-D948/sensors");
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].payload["value"] == 0.99);
+  CHECK(run(h, {{"sensors", {{"acc", {1, 2, 3}}}}}, "Nesso-D").empty());
+}
+
 TEST_CASE("each binding has its own state") {
   ScriptHost h;
   h.load("c", kCounter);

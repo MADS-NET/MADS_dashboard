@@ -152,8 +152,17 @@ bool is_date_key(const std::string &keypath) {
 }
 } // namespace
 
-std::string Store::topic_of(const std::string &keypath) {
-  return keypath.substr(1, keypath.find('/', 1) - 1);
+std::string Store::topic_of(const std::string &keypath) const {
+  const std::string *best = nullptr;
+  for (const auto &[topic, latest] : _topic_latest) {
+    const std::size_t n = topic.size() + 1; // "/" + topic
+    if (keypath.size() > n && keypath[0] == '/' &&
+        keypath.compare(1, topic.size(), topic) == 0 &&
+        (keypath[n] == '/' || keypath[n] == '[') &&
+        (!best || topic.size() > best->size()))
+      best = &topic;
+  }
+  return best ? *best : keypath.substr(1, keypath.find('/', 1) - 1);
 }
 
 bool Store::can_be_time(const std::string &keypath, const Series &s) {
@@ -174,11 +183,15 @@ bool Store::is_time_field(const std::string &keypath) const {
 
 void Store::set_time_field(const std::string &topic,
                            const std::string &keypath) {
-  _topic_latest.erase(topic);
   if (keypath.empty() || keypath == "/" + topic + "/timecode")
     _time_bases.erase(topic);
   else
     _time_bases[topic] = {keypath, true};
+  erase_topic(topic);
+}
+
+void Store::erase_topic(const std::string &topic) {
+  _topic_latest.erase(topic);
   const std::string prefix = "/" + topic;
   std::erase_if(_series, [&](const auto &kv) {
     const std::string &k = kv.first;

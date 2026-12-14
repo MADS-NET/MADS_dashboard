@@ -74,11 +74,16 @@ public:
   /// The topic's data are cleared, as old and new times are not comparable.
   void set_time_field(const std::string &topic, const std::string &keypath);
   const TimeBase &time_base(const std::string &topic) const;
+  /// Drops every keypath of `topic` (e.g. a script output being removed).
+  void erase_topic(const std::string &topic);
   /// Whether `keypath` is the field its topic is timed by.
   bool is_time_field(const std::string &keypath) const;
   /// Whether this field can be chosen with set_time_field().
   static bool can_be_time(const std::string &keypath, const Series &s);
-  static std::string topic_of(const std::string &keypath);
+  /// The topic of a keypath. Topics may hold `/` (`dev/sensors`), so this is
+  /// the longest received topic the keypath starts with; for a topic not
+  /// received (yet), the first keypath component.
+  std::string topic_of(const std::string &keypath) const;
 
   /// Use a fixed local - UTC offset for timecodes instead of this machine's
   /// time zone (tests; a sender in another zone).

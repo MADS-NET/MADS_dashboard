@@ -84,7 +84,7 @@ void TimeSeriesView::draw(const data::Store &store, const Timeline &tl) {
     _scale.y.update(ymin, ymax);
   }
   for (const auto &key : _sources)
-    clock = clock && store.time_base(data::Store::topic_of(key)).clock;
+    clock = clock && store.time_base(store.topic_of(key)).clock;
 
   // a height of -0 would mean "default height", not "fill the window"
   const float height = _cursor ? -below - 4.f : -1.f;

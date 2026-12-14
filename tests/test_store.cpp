@@ -227,3 +227,37 @@ TEST_CASE("ingest returns the sample time; ingest_at uses the given time") {
   CHECK(st.time_base("sim").field == "/sim/step");
   CHECK(st.series().at("/sim/y").t.size() == 1);
 }
+
+TEST_CASE("topics with '/': topic_of, time field, retention") {
+  Store st;
+  st.set_fixed_utc_offset(0);
+  CHECK(st.topic_of("/dev/sensors/acc") == "dev"); // not received yet
+  for (int i = 0; i < 5; ++i) {
+    st.ingest(
+        {"dev/sensors", {{"timecode", 1000.0 + i}, {"acc", {i, 0, 1}}}, 0});
+    st.ingest({"dev", {{"timecode", 1000.0 + i}, {"x", i}}, 0});
+  }
+  CHECK(st.topic_of("/dev/sensors/acc") == "dev/sensors");
+  CHECK(st.topic_of("/dev/sensors/acc[0]") == "dev/sensors");
+  CHECK(st.topic_of("/dev/x") == "dev");
+  CHECK(st.is_time_field("/dev/sensors/timecode"));
+  st.set_retention(2);
+  st.trim(); // used to skip such topics: their data were never dropped
+  CHECK(st.series().at("/dev/sensors/acc[0]").t ==
+        std::vector<double>{1002, 1003, 1004});
+  CHECK(st.series().at("/dev/x").t == std::vector<double>{1002, 1003, 1004});
+}
+
+TEST_CASE("erase_topic drops one topic only") {
+  Store st;
+  st.set_fixed_utc_offset(0);
+  st.ingest({"a", {{"timecode", 10.0}, {"x", 1}}, 0});
+  st.ingest_at({"~s:a.x", {{"lp", 1}}, 0}, 20.0);
+  st.ingest_at({"~s:a.x2", {{"lp", 1}}, 0}, 30.0);
+  st.erase_topic("~s:a.x");
+  CHECK_FALSE(st.series().contains("/~s:a.x/lp"));
+  CHECK(st.series().contains("/~s:a.x2/lp")); // same prefix, other topic
+  CHECK(st.series().contains("/a/x"));
+  st.erase_topic("~s:a.x2");
+  CHECK(st.latest_time() == 10.0); // times re-derived
+}

@@ -544,6 +544,10 @@ void AppWindow::draw_scripts() {
         continue;
       any = true;
       ImGui::PushID(b.output.c_str());
+      if (ImGui::SmallButton("x")) // first: long names cannot push it away
+        remove = b.output;
+      ImGui::SetItemTooltip("Stop and remove, with its data");
+      ImGui::SameLine();
       bool on = b.enabled;
       if (ImGui::Checkbox(b.output.c_str(), &on))
         toggle = {b.output, on};
@@ -558,10 +562,6 @@ void AppWindow::draw_scripts() {
                             b.total_us / b.calls);
       else
         ImGui::TextDisabled("waiting for data");
-      ImGui::SameLine();
-      if (ImGui::SmallButton("x"))
-        remove = b.output;
-      ImGui::SetItemTooltip("Stop and remove (its data stay until cleared)");
       if (!b.error.empty())
         ImGui::TextWrapped("%s", b.error.c_str());
       if (!b.printed.empty()) { // last line of the script's print()
@@ -642,8 +642,10 @@ void AppWindow::draw_scripts() {
   }
   if (toggle)
     _scripts.set_enabled(toggle->first, toggle->second);
-  if (remove)
+  if (remove) {
     _scripts.unbind(*remove);
+    _store.erase_topic(*remove);
+  }
   if (folders != _script_folders) { // added or removed: persist, rescan
     _script_folders = std::move(folders);
     try {
@@ -737,19 +739,29 @@ void AppWindow::draw_sources() {
     _store.set_time_field(_pending_time->first, _pending_time->second);
     _pending_time.reset();
   }
+  if (_pending_remove) { // a script output: its run and its data
+    _scripts.unbind(*_pending_remove);
+    _store.erase_topic(*_pending_remove);
+    _pending_remove.reset();
+  }
   if (_store.series().empty())
     ImGui::TextDisabled("(no data yet)");
   ImGui::End();
 }
 
 void AppWindow::draw_node_menu(const std::string &path) {
-  const std::string topic = data::Store::topic_of(path);
+  const std::string topic = _store.topic_of(path);
   const auto &tb = _store.time_base(topic);
   if (path == "/" + topic) {
     ImGui::TextDisabled("time: %s",
                         tb.field.empty() ? "MADS timecode" : tb.field.c_str());
     if (!tb.field.empty() && ImGui::MenuItem("Use MADS timecode as time"))
       _pending_time = {topic, ""};
+    if (topic.starts_with('~') && ImGui::MenuItem(("Remove " + topic).c_str()))
+      _pending_remove = topic;
+    if (topic.starts_with('~'))
+      ImGui::SetItemTooltip("Stops the script run writing it and drops its "
+                            "data");
   } else {
     ImGui::TextDisabled("%s", path.c_str());
   }
@@ -768,7 +780,7 @@ void AppWindow::draw_node_menu(const std::string &path) {
 
 void AppWindow::draw_source_menu(const std::string &key,
                                  const data::Series &s) {
-  const std::string topic = data::Store::topic_of(key);
+  const std::string topic = _store.topic_of(key);
   if (data::Store::can_be_time(key, s) && !_store.is_time_field(key)) {
     if (ImGui::MenuItem(("Use as time of " + topic).c_str()))
       _pending_time = {topic, key};

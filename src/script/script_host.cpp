@@ -639,13 +639,17 @@ void ScriptHost::set_enabled(const std::string &output, bool on) {
 
 void ScriptHost::on_message(const data::Message &msg, double t,
                             std::vector<data::Message> &out) {
+  // topics may hold '/': match the keypath prefix, not its first component
+  const std::string prefix = "/" + msg.topic;
   if (msg.topic.starts_with('~') ||
       std::ranges::none_of(_bindings, [&](const Binding &b) {
-        return b.enabled && b.L && data::Store::topic_of(b.input) == msg.topic;
+        return b.enabled && b.L && b.input.size() > prefix.size() &&
+               b.input.starts_with(prefix) &&
+               (b.input[prefix.size()] == '/' || b.input[prefix.size()] == '[');
       }))
     return;
   // keypaths exactly as the Store (and so the Sources tree) names them
-  data::flatten("/" + msg.topic, msg.payload,
+  data::flatten(prefix, msg.payload,
                 [&](const std::string &path, const json &x) {
                   for (auto &b : _bindings) {
                     if (!b.enabled || !b.L || b.input != path)

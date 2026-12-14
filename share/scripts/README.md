@@ -52,7 +52,8 @@ end
   processes (`os.execute`), modules (`require`).
 - **Limits**: an error in `process`, or a call longer than about a million Lua
   instructions, stops that run and shows the message in the Scripts panel.
-  Tick the run again to restart it. Saving the file reloads the script and
+  Tick the run again to restart it; **x** (or **Remove** on its `~` topic in
+  Sources) removes the run and its data. Saving the file reloads the script and
   restarts its runs.
 
 ## The `dash` library
