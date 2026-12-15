@@ -206,6 +206,10 @@ nlohmann::json AppWindow::current_layout() const {
                        {"input", b.input},
                        {"output", b.output},
                        {"enabled", b.enabled}});
+  auto &times = j["time_fields"] = nlohmann::json::object();
+  for (const auto &[topic, tb] : _store.time_bases())
+    times[topic] = tb.field;
+  j["buffered"] = _store.buffered();
   return j;
 }
 
@@ -220,6 +224,18 @@ void AppWindow::apply_layout(const nlohmann::json &j) {
   _buffer = l.buffer;
   _store.set_retention(_buffer);
   _pending_ini = l.imgui_ini;
+  // how sources are read: set before data arrive (setting them clears data)
+  if (auto it = j.find("time_fields"); it != j.end() && it->is_object())
+    for (const auto &[topic, f] : it->items())
+      if (f.is_string())
+        _store.set_time_field(topic, f.get<std::string>());
+  if (auto it = j.find("buffered"); it != j.end() && it->is_array()) {
+    for (const auto &k : _store.buffered())
+      _store.set_buffered(k, false);
+    for (const auto &k : *it)
+      if (k.is_string())
+        _store.set_buffered(k.get<std::string>(), true);
+  }
   // script bindings: the views may plot their derived ~topics
   _scripts.scan(_script_folders);
   _scripts.clear_bindings();
@@ -348,9 +364,9 @@ void AppWindow::draw_frame() {
       if (!t)
         continue;
       // derived data are timed like the sample they were computed from
-      _scripts.on_message(m, *t, _derived);
-      for (const auto &d : _derived)
-        _store.ingest_at(d, *t);
+      _scripts.on_message(m, *t, _derived, _store);
+      for (const auto &d : _derived) // recv_time: time of the input sample
+        _store.ingest_at(d, d.recv_time);
       _derived.clear();
     }
     const float dt = std::max(ImGui::GetIO().DeltaTime, 1e-3f);
@@ -705,6 +721,7 @@ void AppWindow::draw_sources() {
     closed.clear();
 
     const bool is_time = _store.is_time_field(key);
+    const bool buffered = _store.is_buffered(key);
     if (is_time)
       ImGui::PushStyleColor(ImGuiCol_Text,
                             ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -712,7 +729,10 @@ void AppWindow::draw_sources() {
                       ImGuiTreeNodeFlags_Leaf |
                           ImGuiTreeNodeFlags_NoTreePushOnOpen |
                           ImGuiTreeNodeFlags_SpanAvailWidth,
-                      is_time ? "%s (time scale)" : "%s", comps.back().c_str());
+                      is_time    ? "%s (time scale)"
+                      : buffered ? "%s (buffered)"
+                                 : "%s",
+                      comps.back().c_str());
     if (is_time)
       ImGui::PopStyleColor();
     if (ImGui::BeginPopupContextItem(key.c_str())) {
@@ -738,6 +758,10 @@ void AppWindow::draw_sources() {
   if (_pending_time) { // safe now: the tree is no longer iterating
     _store.set_time_field(_pending_time->first, _pending_time->second);
     _pending_time.reset();
+  }
+  if (_pending_buffered) {
+    _store.set_buffered(_pending_buffered->first, _pending_buffered->second);
+    _pending_buffered.reset();
   }
   if (_pending_remove) { // a script output: its run and its data
     _scripts.unbind(*_pending_remove);
@@ -785,7 +809,17 @@ void AppWindow::draw_source_menu(const std::string &key,
     if (ImGui::MenuItem(("Use as time of " + topic).c_str()))
       _pending_time = {topic, key};
     ImGui::SetItemTooltip("Times of every sample of this topic come from "
-                          "this field; its received data are cleared");
+                          "this field (an array: one time per sample of "
+                          "buffered fields); its received data are cleared");
+    ImGui::Separator();
+  }
+  const bool buffered = _store.is_buffered(key);
+  if (buffered || s.kind == data::Kind::Array || s.kind == data::Kind::Matrix) {
+    if (ImGui::MenuItem("Buffered (chunks of samples)", nullptr, buffered))
+      _pending_buffered = {key, !buffered};
+    ImGui::SetItemTooltip("Each element of this field is one sample, timed "
+                          "between this chunk and the previous one (or by an "
+                          "array time field); its received data are cleared");
     ImGui::Separator();
   }
   bool any = false;

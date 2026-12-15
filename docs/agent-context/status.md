@@ -5,7 +5,7 @@ All planned milestones are done: skeleton and CI (M0), receiver, store, tree, ti
 ## Features
 
 - Connect by settings URI or room (CLI or File → Connect), optional CURVE (keys folder, key names, missing-file check); auto-subscribe to all topics without a `[dashboard]` section; top bar with state, msg/s, memory, drops, fps.
-- Sources tree with keypaths, kinds, latest values; right-click: new view per accepting type, add to view, use as time of topic; node menu: back to MADS timecode, New XY curve view.
+- Sources tree with keypaths, kinds, latest values; right-click: new view per accepting type, add to view, use as time of topic, buffered (chunks of samples); node menu: back to MADS timecode, New XY curve view.
 - Views: Time series (cursor with snap/values/copy), Readout, XY, XYZ (pose axes, equal scale), XY curve, Histogram, Spectrum (FFT), Boxplot, Heatmap.
 - One timeline: window dial, buffer, pause/resume (Space), scrub; sticky autoscale with double-click/drag.
 - Lua user scripts run on a field (Sources → Run script) → derived `~` topics (Scripts panel, hot reload, 7 examples).

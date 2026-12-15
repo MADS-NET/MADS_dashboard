@@ -26,7 +26,8 @@ end
 ```
 
 - **`process(x, t)`** (required) is called for every message that has the
-  field.
+  field; for a buffered field (a chunk of samples, marked from the Sources
+  tree), once per sample, each with its own `t`.
   - `x` is the field's value: a number, a boolean, a string, an array of
     numbers, or a matrix (an array of rows). Arrays are 1-based: `x[1]` is the
     element the Sources tree calls `[0]`.

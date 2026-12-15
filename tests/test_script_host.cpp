@@ -92,7 +92,7 @@ TEST_CASE("outputs: nil, topic, time") {
   REQUIRE(out.size() == 1);
   CHECK(out[0].topic == "~o");
   CHECK(out[0].payload == json{{"value", 13.0}});
-  CHECK(out[0].recv_time == 42.5);
+  CHECK(out[0].recv_time == 10); // the sample time, not the reception
 }
 
 TEST_CASE("a binding runs only on its field") {
@@ -551,6 +551,23 @@ TEST_CASE("example scripts run on the fields they are meant for") {
       CHECK(outputs > 0);
     }
   }
+}
+
+TEST_CASE("a buffered input runs process() once per sample, at its time") {
+  auto h = host_with("id", kIdentity, "/a/x");
+  mads_dash::data::Store st;
+  st.set_buffered("/a/x", true);
+  std::vector<Message> out;
+  for (const double t : {1.0, 2.0}) { // as the app does: ingest, then scripts
+    const Message m{"a", {{"x", {t, t + 0.5}}}, 0};
+    st.ingest_at(m, t);
+    h.on_message(m, t, out, st);
+  }
+  REQUIRE(out.size() == 2); // the first chunk is dropped
+  CHECK(out[0].payload == json{{"value", 2.0}});
+  CHECK(out[0].recv_time == 1.5);
+  CHECK(out[1].payload == json{{"value", 2.5}});
+  CHECK(out[1].recv_time == 2.0);
 }
 
 TEST_CASE("autocorr example: a sine's autocorrelation is a cosine") {

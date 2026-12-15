@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -78,6 +79,30 @@ public:
   void erase_topic(const std::string &topic);
   /// Whether `keypath` is the field its topic is timed by.
   bool is_time_field(const std::string &keypath) const;
+  /// Every topic with a time field (not the MADS timecode).
+  const std::map<std::string, TimeBase> &time_bases() const {
+    return _time_bases;
+  }
+  /// Marks `keypath` (an array or matrix) as a chunk of samples: element i of
+  /// each chunk is one sample, so an array becomes a Number series and a
+  /// matrix an Array series. Sample times come from the topic's time field
+  /// when it is a numeric array of the chunk's length; otherwise they are
+  /// spread evenly over the time since the previous chunk, the last sample
+  /// at the chunk's time (the first chunk is dropped: no spacing yet).
+  /// The keypath's data are cleared, as their kind changes.
+  void set_buffered(const std::string &keypath, bool on);
+  bool is_buffered(const std::string &keypath) const {
+    return _buffered.contains(keypath);
+  }
+  std::vector<std::string> buffered() const;
+  /// Calls `leaf(path, value, t)` for every sample of `msg` (received at `t`):
+  /// the flatten() leaves, with buffered keypaths expanded to their samples
+  /// and times. Calling it again with the same message and `t` (scripts walk
+  /// the message after ingest) gives the same samples.
+  void
+  samples(const Message &msg, double t,
+          const std::function<void(const std::string &, const nlohmann::json &,
+                                   double)> &leaf) const;
   /// Whether this field can be chosen with set_time_field().
   static bool can_be_time(const std::string &keypath, const Series &s);
   /// The topic of a keypath. Topics may hold `/` (`dev/sensors`), so this is
@@ -100,13 +125,21 @@ public:
   std::size_t messages() const { return _messages; }
 
 private:
+  /// Times of the previous and current chunk of a buffered keypath.
+  struct Chunk {
+    double prev = NAN, cur = NAN;
+  };
   void add(const std::string &path, const nlohmann::json &value, double t);
+  std::vector<double> chunk_times(const Message &msg, double t, std::size_t n,
+                                  Chunk &c) const;
 
   std::map<std::string, Series> _series;
   std::size_t _max_points;
   std::size_t _max_snapshots;
   double _retention = 0;
   std::map<std::string, TimeBase> _time_bases; ///< non-default topics only
+  /// buffered keypaths; chunk times advance while walking (see samples())
+  mutable std::map<std::string, Chunk> _buffered;
   void recompute_times(); ///< first/latest time from what's buffered
   std::size_t _messages = 0;
   bool _has_time = false; ///< _first_t/_latest_t are set

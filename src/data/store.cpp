@@ -144,6 +144,8 @@ std::optional<double> time_value(const json &v, bool is_date) {
     return v.get<double>() / 1000; // extended JSON: ms since the epoch
   if (!is_date && v.is_number())
     return v.get<double>();
+  if (!is_date && numeric_array(v)) // per-sample times: the chunk's is the last
+    return v.back().get<double>();
   return std::nullopt;
 }
 
@@ -166,7 +168,7 @@ std::string Store::topic_of(const std::string &keypath) const {
 }
 
 bool Store::can_be_time(const std::string &keypath, const Series &s) {
-  return s.kind == Kind::Number ||
+  return s.kind == Kind::Number || s.kind == Kind::Array ||
          (is_date_key(keypath) && (s.kind == Kind::String));
 }
 
@@ -199,7 +201,71 @@ void Store::erase_topic(const std::string &topic) {
            (k.size() == prefix.size() || k[prefix.size()] == '/' ||
             k[prefix.size()] == '[');
   });
+  for (auto &[k, c] : _buffered) // its chunk times may be on another clock
+    if (k.starts_with(prefix + "/") || k.starts_with(prefix + "["))
+      c = {};
   recompute_times(); // the cleared topic may have held the latest time
+}
+
+void Store::set_buffered(const std::string &keypath, bool on) {
+  if (on)
+    _buffered[keypath] = {};
+  else
+    _buffered.erase(keypath);
+  std::erase_if(_series, [&](const auto &kv) {
+    const std::string &k = kv.first;
+    return k == keypath || (k.starts_with(keypath) && k[keypath.size()] == '[');
+  });
+  recompute_times();
+}
+
+std::vector<std::string> Store::buffered() const {
+  std::vector<std::string> out;
+  for (const auto &[k, c] : _buffered)
+    out.push_back(k);
+  return out;
+}
+
+std::vector<double> Store::chunk_times(const Message &msg, double t,
+                                       std::size_t n, Chunk &c) const {
+  if (t != c.cur) { // a new chunk; the same one again leaves c as it is
+    c.prev = c.cur;
+    c.cur = t;
+  }
+  if (const auto tb = _time_bases.find(msg.topic); tb != _time_bases.end())
+    if (const json *ts = lookup(msg.payload, msg.topic, tb->second.field);
+        ts && ts->size() == n && numeric_array(*ts))
+      return ts->get<std::vector<double>>();
+  const double dt = c.cur - c.prev;
+  if (!(dt > 0))
+    return {}; // first chunk (or out of order): spacing unknown
+  std::vector<double> out(n);
+  for (std::size_t i = 0; i < n; ++i)
+    out[i] = t - double(n - 1 - i) * dt / double(n);
+  return out;
+}
+
+void Store::samples(const Message &msg, double t,
+                    const std::function<void(const std::string &, const json &,
+                                             double)> &leaf) const {
+  std::string skip; // a buffered array: its element leaves are not samples
+  flatten("/" + msg.topic, msg.payload,
+          [&](const std::string &path, const json &v) {
+            if (!skip.empty() && path.starts_with(skip) &&
+                path[skip.size()] == '[')
+              return;
+            const auto b = _buffered.find(path);
+            if (b == _buffered.end() || !v.is_array()) {
+              leaf(path, v, t);
+              return;
+            }
+            skip = path;
+            const auto times = chunk_times(msg, t, v.size(), b->second);
+            for (std::size_t i = 0; i < times.size(); ++i)
+              flatten(path, v[i], [&](const std::string &p, const json &x) {
+                leaf(p, x, times[i]);
+              });
+          });
 }
 
 void Store::recompute_times() {
@@ -258,16 +324,16 @@ void Store::ingest_at(const Message &msg, double t) {
   _first_t = _has_time ? std::min(_first_t, t) : t;
   _has_time = true;
   ++_messages;
-  flatten(prefix, msg.payload, [&](const std::string &path, const json &v) {
+  samples(msg, t, [&](const std::string &path, const json &v, double ts) {
     // timestamp duplicates the timecode as an ISO string
     if (path == prefix + "/timestamp") // pre-v3 ISO string form
       return;
     if (is_date_key(path)) { // a date is a time value, not a state: number
       if (const auto d = time_value(v, true))
-        add(path, json(*d), t);
+        add(path, json(*d), ts);
       return;
     }
-    add(path, v, t);
+    add(path, v, ts);
   });
 }
 
@@ -335,7 +401,9 @@ void Store::add(const std::string &path, const json &value, double t) {
 }
 
 void Store::clear() {
-  _series.clear(); // time bases are settings: kept
+  _series.clear(); // time bases and buffered marks are settings: kept
+  for (auto &[k, c] : _buffered)
+    c = {};
   _messages = 0;
   _has_time = false;
   _topic_latest.clear();

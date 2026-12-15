@@ -638,7 +638,8 @@ void ScriptHost::set_enabled(const std::string &output, bool on) {
 }
 
 void ScriptHost::on_message(const data::Message &msg, double t,
-                            std::vector<data::Message> &out) {
+                            std::vector<data::Message> &out,
+                            const data::Store &store) {
   // topics may hold '/': match the keypath prefix, not its first component
   const std::string prefix = "/" + msg.topic;
   if (msg.topic.starts_with('~') ||
@@ -649,15 +650,15 @@ void ScriptHost::on_message(const data::Message &msg, double t,
       }))
     return;
   // keypaths exactly as the Store (and so the Sources tree) names them
-  data::flatten(prefix, msg.payload,
-                [&](const std::string &path, const json &x) {
+  store.samples(msg, t,
+                [&](const std::string &path, const json &x, double ts) {
                   for (auto &b : _bindings) {
                     if (!b.enabled || !b.L || b.input != path)
                       continue;
                     lua_State *L = b.L.get();
                     json payload;
                     bool has = false;
-                    Call call{&x, t, &payload, &has};
+                    Call call{&x, ts, &payload, &has};
                     const auto t0 = std::chrono::steady_clock::now();
                     lua_pushcfunction(L, run_process);
                     lua_pushlightuserdata(L, &call);
@@ -671,8 +672,7 @@ void ScriptHost::on_message(const data::Message &msg, double t,
                       b.error = pop_error(L);
                       b.enabled = false;
                     } else if (has) {
-                      out.push_back(
-                          {b.output, std::move(payload), msg.recv_time});
+                      out.push_back({b.output, std::move(payload), ts});
                     }
                   }
                 });

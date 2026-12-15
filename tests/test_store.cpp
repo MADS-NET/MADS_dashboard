@@ -261,3 +261,52 @@ TEST_CASE("erase_topic drops one topic only") {
   st.erase_topic("~s:a.x2");
   CHECK(st.latest_time() == 10.0); // times re-derived
 }
+
+TEST_CASE("buffered arrays and matrices: one sample per element") {
+  Store st;
+  st.set_fixed_utc_offset(0);
+  auto msg = [](double tc, const json &a, const json &m) {
+    return Message{"b", {{"timecode", tc}, {"a", a}, {"m", m}, {"x", 1}}, 0};
+  };
+  st.ingest(msg(10, {1, 2}, {{1, 2}, {3, 4}}));
+  CHECK(st.series().at("/b/a").kind == Kind::Array);
+  st.set_buffered("/b/a", true);
+  st.set_buffered("/b/m", true);
+  CHECK_FALSE(st.series().contains("/b/a"));    // cleared: its kind changes
+  CHECK_FALSE(st.series().contains("/b/a[0]")); // with its elements
+  CHECK(st.series().contains("/b/x"));
+  st.ingest(msg(11, {1, 2}, {{1, 2}}));
+  CHECK_FALSE(st.series().contains("/b/a")); // 1st chunk: spacing unknown
+  CHECK(st.series().at("/b/x").t.size() == 2);
+  st.ingest(msg(12, {3, 4, 5, 6}, {{5, 6}, {7, 8}})); // sizes may vary
+  const auto &a = st.series().at("/b/a");
+  CHECK(a.kind == Kind::Number);
+  CHECK(a.t == std::vector<double>{11.25, 11.5, 11.75, 12});
+  CHECK(a.v == std::vector<double>{3, 4, 5, 6});
+  CHECK_FALSE(st.series().contains("/b/a[0]"));
+  const auto &m = st.series().at("/b/m");
+  CHECK(m.kind == Kind::Array);
+  REQUIRE(m.snaps.size() == 2);
+  CHECK(m.snaps[0] == std::pair{11.5, std::vector<double>{5, 6}});
+  CHECK(m.snaps[1] == std::pair{12.0, std::vector<double>{7, 8}});
+  CHECK(st.series().at("/b/m[1]").v == std::vector<double>{6, 8});
+  CHECK(st.buffered() == std::vector<std::string>{"/b/a", "/b/m"});
+  st.set_buffered("/b/a", false);
+  st.ingest(msg(13, {1, 2}, {{1, 2}}));
+  CHECK(st.series().at("/b/a").kind == Kind::Array);
+}
+
+TEST_CASE("buffered: an array time field times each sample") {
+  Store st;
+  st.set_buffered("/c/v", true);
+  st.set_time_field("c", "/c/t");
+  CHECK(st.ingest(
+            {"c", {{"t", {1.0, 1.5, 2.0}}, {"v", {7, 8, 9}}, {"x", 1}}, 0}) ==
+        2.0); // chunk time: its last sample's
+  CHECK(st.series().at("/c/v").t == std::vector<double>{1, 1.5, 2}); // no drop
+  CHECK(st.series().at("/c/x").t == std::vector<double>{2});
+  // a chunk of another length than the times: spread since the last chunk
+  st.ingest({"c", {{"t", {2.5, 3.0}}, {"v", {1, 2, 3, 4}}}, 0});
+  CHECK(st.series().at("/c/v").t ==
+        std::vector<double>{1, 1.5, 2, 2.25, 2.5, 2.75, 3});
+}

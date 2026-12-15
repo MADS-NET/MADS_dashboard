@@ -78,6 +78,7 @@ private:
   /// (topic, time field) chosen in a tree menu, applied after the tree is
   /// drawn: set_time_field() erases keypaths the tree is iterating over.
   std::optional<std::pair<std::string, std::string>> _pending_time;
+  std::optional<std::pair<std::string, bool>> _pending_buffered; ///< likewise
   std::optional<std::string> _pending_remove; ///< ~topic, same reason
 
   // --stats: counters of the current one-second period

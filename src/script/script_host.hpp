@@ -73,10 +73,13 @@ public:
 
   /// Runs every enabled binding whose input field is in `msg` (never derived
   /// `~` topics) and appends its result to `out` as a message of its output
-  /// topic. A runtime error (or a call exceeding the instruction budget) sets
+  /// topic, its `recv_time` set to the sample's time. The fields are walked
+  /// as `store` sees them: a buffered input calls process() once per sample.
+  /// A runtime error (or a call exceeding the instruction budget) sets
   /// Binding::error and disables that binding.
   void on_message(const data::Message &msg, double t,
-                  std::vector<data::Message> &out);
+                  std::vector<data::Message> &out,
+                  const data::Store &store = data::Store{});
 
   const std::vector<Script> &scripts() const { return _scripts; }
   const std::vector<Binding> &bindings() const { return _bindings; }

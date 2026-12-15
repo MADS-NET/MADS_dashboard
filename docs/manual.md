@@ -135,7 +135,8 @@ The first value of a keypath sets its kind. A later value of another kind is ign
 
 Right-click a field to see:
 
-- **Use as time of <topic>**: for a number, or a `$date` field, that is not already the time of its topic. See section 4.
+- **Use as time of <topic>**: for a number, an array of numbers (per-sample times, section 4.1), or a `$date` field, that is not already the time of its topic. See section 4.
+- **Buffered (chunks of samples)**: for an array or a matrix; ticked when set. See section 4.1.
 - **New <type> view**: one entry for each view type that accepts the kind. The new view starts with this field as its source.
 - **Add to <view>**: one entry for each existing view that accepts the kind.
 - **No view for this kind of data**: shown when no view accepts the kind.
@@ -145,7 +146,7 @@ Right-click a topic name (the top node of its tree) to see its current time fiel
 
 Right-click a node that has exactly two array fields of equal length, such as `xy` with `x` and `y`, to get **New XY curve view** (section 7.5).
 
-The field that gives its topic's time is greyed and marked `(time scale)`. This is `timecode` by default.
+The field that gives its topic's time is greyed and marked `(time scale)`. This is `timecode` by default. Buffered fields are marked `(buffered)`.
 
 ## 4. Time
 
@@ -154,6 +155,17 @@ The field that gives its topic's time is greyed and marked `(time scale)`. This 
 - To time a topic by another field, right-click a number, or a `$date` field, and choose **Use as time of <topic>**. A `$date` field is an ISO 8601 string (`2024-06-01T12:34:56.789Z`; with `+02:00` style offsets; with no zone it is UTC) or a number of milliseconds since the epoch.
 - Choosing a time field clears the received data of that topic. Data of other topics are kept. To go back, right-click the topic and choose **Use MADS timecode as time**.
 - A numeric time field whose values are not epoch-like (below 10^8) is shown as plain seconds, labelled `t [s]`, instead of clock time.
+
+### 4.1 Buffered fields
+
+Some sources sample faster than they publish, and send a chunk of samples per message: `[[1,2,3],[4,5,6],...]` (one row per reading of a 3-vector) instead of `[1,2,3]`. The dashboard can't tell such a chunk from a matrix (a heatmap), so you mark it: right-click the field and tick **Buffered (chunks of samples)**.
+
+- Each element of a buffered field is one sample. An array of numbers becomes a number field; a matrix becomes an array field (with its `[i]` elements). Every view, script and export then sees single samples. Chunks may vary in size.
+- Sample times: the chunk's time is taken as the time of its **last** sample. The samples are spread evenly over the time since the previous chunk. The first chunk after marking is dropped, as that interval is not known yet.
+- If the topic's time field is an array of numbers (section 4) with one time per sample, those times are used instead. Non-buffered fields of the topic are timed by its last element.
+- Marking or unmarking clears the field's received data. The marks are saved in the session and in layouts.
+- A chunk timed by its reception time (no `timecode` or time field) carries the network's jitter: samples of a chunk that arrived late are spread wider. Publish a `timecode`, or a per-sample time array, for regular spacing.
+- Arrays of objects can't be marked buffered.
 
 ## 5. The Timeline
 
@@ -385,8 +397,8 @@ For work that needs NumPy or SciPy, machine learning, or should also feed other 
 ### 9.2 Layout files
 
 - **File → Save layout...** writes a JSON file, `layout.json` by default.
-- **File → Load layout...** opens a JSON file. It replaces the current views, the timeline window and the buffer.
-- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the scripts running, each with `script`, `input` field, `output` topic and `enabled`, section 8.1) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
+- **File → Load layout...** opens a JSON file. It replaces the current views, the timeline window and the buffer, and sets the time fields and buffered fields it lists.
+- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the scripts running, each with `script`, `input` field, `output` topic and `enabled`, section 8.1), `time_fields` (topic → time field keypath, section 4), `buffered` (the buffered fields' keypaths, section 4.1) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
 
 ### 9.3 HDF5 export
 
