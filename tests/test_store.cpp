@@ -238,6 +238,8 @@ TEST_CASE("topics with '/': topic_of, time field, retention") {
     st.ingest({"dev", {{"timecode", 1000.0 + i}, {"x", i}}, 0});
   }
   CHECK(st.topic_of("/dev/sensors/acc") == "dev/sensors");
+  CHECK(st.topic_of("/dev/sensors") == "dev/sensors"); // the topic's node
+  CHECK(st.topic_of("/dev") == "dev");
   CHECK(st.topic_of("/dev/sensors/acc[0]") == "dev/sensors");
   CHECK(st.topic_of("/dev/x") == "dev");
   CHECK(st.is_time_field("/dev/sensors/timecode"));
@@ -309,4 +311,24 @@ TEST_CASE("buffered: an array time field times each sample") {
   st.ingest({"c", {{"t", {2.5, 3.0}}, {"v", {1, 2, 3, 4}}}, 0});
   CHECK(st.series().at("/c/v").t ==
         std::vector<double>{1, 1.5, 2, 2.25, 2.5, 2.75, 3});
+}
+
+TEST_CASE("a time field in ms since boot is aligned to reception") {
+  Store st;
+  st.set_time_field("dev", "/dev/millis", 1e-3, true);
+  auto at = [&](double millis, double recv) {
+    return *st.ingest({"dev", {{"millis", millis}, {"x", 1}}, recv});
+  };
+  CHECK(at(1000, 100.05) == doctest::Approx(100.05));
+  CHECK(at(2000, 101.02) == doctest::Approx(101.02));   // less delayed: new min
+  CHECK(at(3000, 102.10) == doctest::Approx(102.0201)); // late: device spacing
+  CHECK(st.time_base("dev").clock);
+  CHECK(at(500, 200) == doctest::Approx(200)); // went back: rebooted
+  // a buffered chunk with per-sample uptimes
+  st.set_buffered("/dev/v", true);
+  st.ingest({"dev", {{"millis", {1500, 1510}}, {"v", {1, 2}}}, 200.0});
+  const auto &v = st.series().at("/dev/v").t; // last sample at reception
+  REQUIRE(v.size() == 2);
+  CHECK(v[0] == doctest::Approx(199.99));
+  CHECK(v[1] == doctest::Approx(200));
 }

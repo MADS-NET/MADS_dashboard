@@ -75,9 +75,14 @@ private:
   std::vector<data::Message> _derived; ///< script outputs, reused per frame
   char _bind_output[128] = {}; ///< output topic typed in Run script > name
   unsigned int _sources_dock = 0;      ///< the Scripts panel docks here
-  /// (topic, time field) chosen in a tree menu, applied after the tree is
-  /// drawn: set_time_field() erases keypaths the tree is iterating over.
-  std::optional<std::pair<std::string, std::string>> _pending_time;
+  /// A time field chosen in a tree menu, applied after the tree is drawn:
+  /// set_time_field() erases keypaths the tree is iterating over.
+  struct PendingTime {
+    std::string topic, field;
+    double scale = 1;
+    bool uptime = false;
+  };
+  std::optional<PendingTime> _pending_time;
   std::optional<std::pair<std::string, bool>> _pending_buffered; ///< likewise
   std::optional<std::string> _pending_remove; ///< ~topic, same reason
 
@@ -95,6 +100,8 @@ private:
   bool _notice_error = false;
 
   bool _open_connect = false;
+  bool _open_reset = false;  ///< File > Reset saved settings: confirm first
+  bool _save_session = true; ///< false once the saved settings are reset
   int _connect_mode = 0; // 0 = settings URI, 1 = room
   char _uri[256] = "tcp://localhost:9092";
   char _room[64] = "mads";

@@ -678,11 +678,9 @@ void ScriptHost::on_message(const data::Message &msg, double t,
                 });
 }
 
-namespace {
 fs::path folders_file() {
   return ui::session_file().parent_path() / "script_folders.json";
 }
-} // namespace
 
 fs::path default_scripts_dir() {
   return net::prefix_path("share/mads-dashboard/scripts",

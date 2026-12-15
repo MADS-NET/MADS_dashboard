@@ -158,9 +158,9 @@ std::string Store::topic_of(const std::string &keypath) const {
   const std::string *best = nullptr;
   for (const auto &[topic, latest] : _topic_latest) {
     const std::size_t n = topic.size() + 1; // "/" + topic
-    if (keypath.size() > n && keypath[0] == '/' &&
+    if (keypath.size() >= n && keypath[0] == '/' &&
         keypath.compare(1, topic.size(), topic) == 0 &&
-        (keypath[n] == '/' || keypath[n] == '[') &&
+        (keypath.size() == n || keypath[n] == '/' || keypath[n] == '[') &&
         (!best || topic.size() > best->size()))
       best = &topic;
   }
@@ -183,12 +183,12 @@ bool Store::is_time_field(const std::string &keypath) const {
   return f.empty() ? keypath == "/" + topic + "/timecode" : keypath == f;
 }
 
-void Store::set_time_field(const std::string &topic,
-                           const std::string &keypath) {
+void Store::set_time_field(const std::string &topic, const std::string &keypath,
+                           double scale, bool uptime) {
   if (keypath.empty() || keypath == "/" + topic + "/timecode")
     _time_bases.erase(topic);
   else
-    _time_bases[topic] = {keypath, true};
+    _time_bases[topic] = {keypath, true, scale, uptime};
   erase_topic(topic);
 }
 
@@ -234,8 +234,12 @@ std::vector<double> Store::chunk_times(const Message &msg, double t,
   }
   if (const auto tb = _time_bases.find(msg.topic); tb != _time_bases.end())
     if (const json *ts = lookup(msg.payload, msg.topic, tb->second.field);
-        ts && ts->size() == n && numeric_array(*ts))
-      return ts->get<std::vector<double>>();
+        ts && ts->size() == n && numeric_array(*ts)) {
+      auto out = ts->get<std::vector<double>>();
+      for (double &x : out) // as ingest() does for the chunk's time
+        x = x * tb->second.scale + (tb->second.uptime ? tb->second.offset : 0);
+      return out;
+    }
   const double dt = c.cur - c.prev;
   if (!(dt > 0))
     return {}; // first chunk (or out of order): spacing unknown
@@ -306,8 +310,20 @@ std::optional<double> Store::ingest(const Message &msg) {
     const auto tv = v ? time_value(*v, date) : std::nullopt;
     if (!tv)
       return std::nullopt; // no usable time in this message
-    t = *tv;
-    tb.clock = date || t > 1e8; // epoch-like numbers (after 1973) are clock
+    t = date ? *tv : *tv * tb.scale;
+    if (tb.uptime) {
+      // shortcut: the min reception delay is the offset, let creep up 100 ppm
+      // of elapsed time to follow a slow device clock; a fast one is followed
+      // by the min. Use a fit (NTP-like) if the drift or jitter shows.
+      const double off = msg.recv_time - t;
+      if (std::isnan(tb.offset) || t < tb.last) // first message, or a reboot
+        tb.offset = off;
+      else
+        tb.offset = std::min(off, tb.offset + 1e-4 * (t - tb.last));
+      tb.last = t;
+      t += tb.offset;
+    }
+    tb.clock = tb.uptime || date || t > 1e8; // epoch-like: after 1973
   }
   ingest_at(msg, t);
   return t;

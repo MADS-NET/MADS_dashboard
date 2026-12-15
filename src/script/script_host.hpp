@@ -102,5 +102,7 @@ std::filesystem::path default_scripts_dir();
 /// cannot be removed.
 std::vector<std::filesystem::path> load_script_folders();
 void save_script_folders(const std::vector<std::filesystem::path> &dirs);
+/// Where load/save_script_folders() keep the list.
+std::filesystem::path folders_file();
 
 } // namespace mads_dash::script

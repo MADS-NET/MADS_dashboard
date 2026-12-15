@@ -43,6 +43,11 @@ struct TimeBase {
   /// Times are absolute UTC (timecode, `$date`, epoch-like numbers), so they
   /// can be shown as clock time and compared across topics.
   bool clock = true;
+  double scale = 1; ///< a number field's unit, in seconds (1e-3: ms)
+  /// A clock since boot (a device without a wall clock): its times are moved
+  /// to UTC by the smallest reception - field time seen (least delayed).
+  bool uptime = false;
+  double offset = NAN, last = NAN; ///< uptime: UTC - field, previous field
 };
 
 /// All received data, keyed by keypath (`/topic/a/b`, `/topic/arr[2]`).
@@ -71,9 +76,11 @@ public:
 
   /// Uses `keypath` (a Number, or a `.../$date` string or number) as the time
   /// of every sample of its topic; an empty `keypath`, or the topic's own
-  /// `timecode` field, restores the MADS timecode.
+  /// `timecode` field, restores the MADS timecode. A number is in units of
+  /// `scale` seconds; `uptime`: counted since boot, aligned to reception.
   /// The topic's data are cleared, as old and new times are not comparable.
-  void set_time_field(const std::string &topic, const std::string &keypath);
+  void set_time_field(const std::string &topic, const std::string &keypath,
+                      double scale = 1, bool uptime = false);
   const TimeBase &time_base(const std::string &topic) const;
   /// Drops every keypath of `topic` (e.g. a script output being removed).
   void erase_topic(const std::string &topic);
@@ -105,10 +112,13 @@ public:
                                    double)> &leaf) const;
   /// Whether this field can be chosen with set_time_field().
   static bool can_be_time(const std::string &keypath, const Series &s);
-  /// The topic of a keypath. Topics may hold `/` (`dev/sensors`), so this is
-  /// the longest received topic the keypath starts with; for a topic not
-  /// received (yet), the first keypath component.
+  /// The topic of a keypath (or of `/topic` itself). Topics may hold `/`
+  /// (`dev/sensors`), so this is the longest received topic the keypath
+  /// starts with; for a topic not received (yet), the first component.
   std::string topic_of(const std::string &keypath) const;
+  bool has_topic(const std::string &topic) const {
+    return _topic_latest.contains(topic);
+  }
 
   /// Use a fixed local - UTC offset for timecodes instead of this machine's
   /// time zone (tests; a sender in another zone).

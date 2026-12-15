@@ -80,6 +80,7 @@ With CURVE on, the folder needs `<client>.key`, `<client>.pub` and `<broker>.pub
 The File menu also has:
 
 - **Clear data**: empties the received data. Time settings (section 4) are kept.
+- **Reset saved settings...**: after a confirmation, deletes the saved session and the list of script folders (section 9.1). The window stays as it is but is not saved on exit, so the next start uses the defaults.
 - **Save layout...** and **Load layout...**: see section 9.
 - **Export HDF5: whole session...** and **Export HDF5: timeline window...**: see section 9.3.
 - **Quit**: exits.
@@ -135,7 +136,7 @@ The first value of a keypath sets its kind. A later value of another kind is ign
 
 Right-click a field to see:
 
-- **Use as time of <topic>**: for a number, an array of numbers (per-sample times, section 4.1), or a `$date` field, that is not already the time of its topic. See section 4.
+- **Use as time of <topic>**: for a number, an array of numbers (per-sample times, section 4.1), or a `$date` field. For numbers, a submenu picks the unit (seconds, milliseconds, microseconds), either as is or **since boot**; the current choice is ticked. On the field that is the time, **MADS timecode** goes back to the default. See section 4.
 - **Buffered (chunks of samples)**: for an array or a matrix; ticked when set. See section 4.1.
 - **New <type> view**: one entry for each view type that accepts the kind. The new view starts with this field as its source.
 - **Add to <view>**: one entry for each existing view that accepts the kind.
@@ -154,7 +155,8 @@ The field that gives its topic's time is greyed and marked `(time scale)`. This 
 - By default, the samples of a topic are timed by its MADS `timecode`. MADS timecode is seconds since local midnight. The dashboard converts it with the UTC offset of its own machine, so the sender and the dashboard must share a time zone. A timecode more than 12 hours from the time of reception is taken to belong to the previous or the next day. A message without a timecode is timed by its reception time.
 - To time a topic by another field, right-click a number, or a `$date` field, and choose **Use as time of <topic>**. A `$date` field is an ISO 8601 string (`2024-06-01T12:34:56.789Z`; with `+02:00` style offsets; with no zone it is UTC) or a number of milliseconds since the epoch.
 - Choosing a time field clears the received data of that topic. Data of other topics are kept. To go back, right-click the topic and choose **Use MADS timecode as time**.
-- A numeric time field whose values are not epoch-like (below 10^8) is shown as plain seconds, labelled `t [s]`, instead of clock time.
+- A numeric time field whose values are not epoch-like (below 10^8 seconds) is shown as plain seconds, labelled `t [s]`, instead of clock time. All topics share one timeline that follows the newest time, so such a topic is out of view while clock-timed topics run.
+- **Since boot**: for a device without a wall clock that publishes a counter from its boot, such as Arduino `millis()`, choose **Use as time of <topic> ▸ milliseconds** under *Since boot*. The counter is aligned to the time of reception: the offset is the smallest reception time minus counter seen, which is the least delayed message. Samples keep the device's own spacing, free of network jitter, and show as clock time. A counter that goes back (a reboot) restarts the alignment.
 
 ### 4.1 Buffered fields
 
@@ -387,18 +389,20 @@ For work that needs NumPy or SciPy, machine learning, or should also feed other 
 
 ### 9.1 Session
 
-- At start-up the dashboard restores the last session: the views and their options, the docking, the timeline window and the buffer. Data are not restored.
+- At start-up the dashboard restores the last session: the views and their options, the docking, the timeline window and the buffer, the time and buffered fields, and the script runs. Data are not restored.
 - On exit (closing the window, File → Quit, Ctrl+C with `--verbose`, SIGINT or SIGTERM) the session is saved to `mads-dashboard/session.json` in the per-user config folder:
   - macOS: `~/Library/Application Support`;
   - Linux: `$XDG_CONFIG_HOME` or `~/.config`;
   - Windows: `%APPDATA%`.
 - `--layout FILE` opens that file instead of the last session. The session file is still written on exit.
+- The same folder holds `script_folders.json`, the folders listed in the Scripts panel (section 8.2).
+- **File → Reset saved settings...** deletes both files (section 2.2).
 
 ### 9.2 Layout files
 
 - **File → Save layout...** writes a JSON file, `layout.json` by default.
 - **File → Load layout...** opens a JSON file. It replaces the current views, the timeline window and the buffer, and sets the time fields and buffered fields it lists.
-- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the scripts running, each with `script`, `input` field, `output` topic and `enabled`, section 8.1), `time_fields` (topic → time field keypath, section 4), `buffered` (the buffered fields' keypaths, section 4.1) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
+- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the scripts running, each with `script`, `input` field, `output` topic and `enabled`, section 8.1), `time_fields` (topic → `{field, scale, uptime}`: the time field's keypath, its unit in seconds, and whether it counts since boot, section 4), `buffered` (the buffered fields' keypaths, section 4.1) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
 
 ### 9.3 HDF5 export
 

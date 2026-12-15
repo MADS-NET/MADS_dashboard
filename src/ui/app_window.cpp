@@ -115,7 +115,8 @@ AppWindow::AppWindow(Options opts) : _opts(std::move(opts)) {
 
 AppWindow::~AppWindow() {
   try {
-    save_layout_file(session_file(), current_layout());
+    if (_save_session)
+      save_layout_file(session_file(), current_layout());
   } catch (const std::exception &e) {
     std::fprintf(stderr, "mads-dashboard: session not saved: %s\n", e.what());
   }
@@ -208,7 +209,8 @@ nlohmann::json AppWindow::current_layout() const {
                        {"enabled", b.enabled}});
   auto &times = j["time_fields"] = nlohmann::json::object();
   for (const auto &[topic, tb] : _store.time_bases())
-    times[topic] = tb.field;
+    times[topic] = {
+        {"field", tb.field}, {"scale", tb.scale}, {"uptime", tb.uptime}};
   j["buffered"] = _store.buffered();
   return j;
 }
@@ -227,8 +229,9 @@ void AppWindow::apply_layout(const nlohmann::json &j) {
   // how sources are read: set before data arrive (setting them clears data)
   if (auto it = j.find("time_fields"); it != j.end() && it->is_object())
     for (const auto &[topic, f] : it->items())
-      if (f.is_string())
-        _store.set_time_field(topic, f.get<std::string>());
+      if (f.is_object())
+        _store.set_time_field(topic, f.value("field", ""),
+                              f.value("scale", 1.0), f.value("uptime", false));
   if (auto it = j.find("buffered"); it != j.end() && it->is_array()) {
     for (const auto &k : _store.buffered())
       _store.set_buffered(k, false);
@@ -419,6 +422,10 @@ void AppWindow::draw_menu_bar() {
         _open_connect = true;
       if (ImGui::MenuItem("Clear data"))
         _store.clear();
+      if (ImGui::MenuItem("Reset saved settings..."))
+        _open_reset = true;
+      ImGui::SetItemTooltip("Delete the saved session and script folders: "
+                            "the next start uses the defaults");
       ImGui::Separator();
       file_actions();
       ImGui::Separator();
@@ -459,6 +466,35 @@ void AppWindow::draw_menu_bar() {
     ImGui::EndMainMenuBar();
   }
   draw_connect_popup();
+
+  if (_open_reset) {
+    ImGui::OpenPopup("Reset saved settings");
+    _open_reset = false;
+  }
+  if (ImGui::BeginPopupModal("Reset saved settings", nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::Text("Delete the saved session (views, docking, time fields, "
+                "buffered fields, script runs)\nand the list of script "
+                "folders? This cannot be undone.");
+    ImGui::TextDisabled("%s", session_file().parent_path().string().c_str());
+    ImGui::TextDisabled("This window is kept as it is, but not saved on "
+                        "exit: restart for the defaults.");
+    if (ImGui::Button("Delete")) {
+      std::error_code ec1, ec2; // a missing file is fine
+      std::filesystem::remove(session_file(), ec1);
+      std::filesystem::remove(script::folders_file(), ec2);
+      _save_session = false;
+      if (ec1 || ec2)
+        notify("reset settings: " + (ec1 ? ec1 : ec2).message(), true);
+      else
+        notify("saved settings deleted: restart for the defaults");
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+      ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
 }
 
 void AppWindow::draw_connect_popup() {
@@ -756,7 +792,8 @@ void AppWindow::draw_sources() {
     stack.pop_back();
   }
   if (_pending_time) { // safe now: the tree is no longer iterating
-    _store.set_time_field(_pending_time->first, _pending_time->second);
+    _store.set_time_field(_pending_time->topic, _pending_time->field,
+                          _pending_time->scale, _pending_time->uptime);
     _pending_time.reset();
   }
   if (_pending_buffered) {
@@ -776,11 +813,15 @@ void AppWindow::draw_sources() {
 void AppWindow::draw_node_menu(const std::string &path) {
   const std::string topic = _store.topic_of(path);
   const auto &tb = _store.time_base(topic);
-  if (path == "/" + topic) {
-    ImGui::TextDisabled("time: %s",
-                        tb.field.empty() ? "MADS timecode" : tb.field.c_str());
+  if (path == "/" + topic && _store.has_topic(topic)) {
+    ImGui::TextDisabled("time: %s%s%s",
+                        tb.field.empty() ? "MADS timecode" : tb.field.c_str(),
+                        tb.scale == 1e-3   ? " [ms]"
+                        : tb.scale == 1e-6 ? " [us]"
+                                           : "",
+                        tb.uptime ? " since boot" : "");
     if (!tb.field.empty() && ImGui::MenuItem("Use MADS timecode as time"))
-      _pending_time = {topic, ""};
+      _pending_time = PendingTime{topic, ""};
     if (topic.starts_with('~') && ImGui::MenuItem(("Remove " + topic).c_str()))
       _pending_remove = topic;
     if (topic.starts_with('~'))
@@ -805,12 +846,47 @@ void AppWindow::draw_node_menu(const std::string &path) {
 void AppWindow::draw_source_menu(const std::string &key,
                                  const data::Series &s) {
   const std::string topic = _store.topic_of(key);
-  if (data::Store::can_be_time(key, s) && !_store.is_time_field(key)) {
-    if (ImGui::MenuItem(("Use as time of " + topic).c_str()))
-      _pending_time = {topic, key};
-    ImGui::SetItemTooltip("Times of every sample of this topic come from "
-                          "this field (an array: one time per sample of "
-                          "buffered fields); its received data are cleared");
+  const bool is_time = _store.is_time_field(key);
+  const auto &tb = _store.time_base(topic);
+  const char *tip = "Times of every sample of this topic come from this field "
+                    "(an array: one time per sample of buffered fields); its "
+                    "received data are cleared";
+  if (!data::Store::can_be_time(key, s) || (is_time && tb.field.empty())) {
+    // not a time, or the MADS timecode: back to it from the topic's menu
+  } else if (key.ends_with("/$date")) { // a date has no unit
+    if (!is_time && ImGui::MenuItem(("Use as time of " + topic).c_str()))
+      _pending_time = PendingTime{topic, key};
+    ImGui::SetItemTooltip("%s", tip);
+    ImGui::Separator();
+  } else {
+    if (ImGui::BeginMenu(("Use as time of " + topic).c_str())) {
+      static constexpr std::pair<const char *, double> kUnits[] = {
+          {"seconds", 1}, {"milliseconds", 1e-3}, {"microseconds", 1e-6}};
+      for (const bool uptime : {false, true}) {
+        ImGui::PushID(uptime); // same unit names in both groups
+        if (uptime) {
+          ImGui::Separator();
+          ImGui::TextDisabled("Since boot (no wall clock):");
+        }
+        for (const auto &[unit, scale] : kUnits) {
+          const bool on = is_time && tb.scale == scale && tb.uptime == uptime;
+          if (ImGui::MenuItem(unit, nullptr, on) && !on)
+            _pending_time = PendingTime{topic, key, scale, uptime};
+          if (uptime)
+            ImGui::SetItemTooltip("A counter from the device's boot: aligned "
+                                  "to the time of reception");
+        }
+        ImGui::PopID();
+      }
+      if (is_time) {
+        ImGui::Separator();
+        if (ImGui::MenuItem("MADS timecode"))
+          _pending_time = PendingTime{topic, ""};
+        ImGui::SetItemTooltip("Back to the default time of the topic");
+      }
+      ImGui::EndMenu();
+    }
+    ImGui::SetItemTooltip("%s", tip);
     ImGui::Separator();
   }
   const bool buffered = _store.is_buffered(key);
