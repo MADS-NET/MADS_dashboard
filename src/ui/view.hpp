@@ -41,7 +41,7 @@ public:
   virtual void set_options(const nlohmann::json &) {}
 
   void add_source(const std::string &keypath);
-  void remove_source(const std::string &keypath);
+  virtual void remove_source(const std::string &keypath);
   const std::vector<std::string> &sources() const { return _sources; }
   int id() const { return _id; }
   std::string title() const; ///< "<type> #<id>###view<id>"

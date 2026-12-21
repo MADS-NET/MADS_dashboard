@@ -76,7 +76,7 @@ Namespaces: `mads_dash::{app,net,data,ui}`.
 - Registry: `view_types()` in `src/ui/view.cpp`, one line per type, in menu order. The Sources tree offers "New <type> view" for every type whose `accepts()` matches. Adding a view type = new file pair in `src/ui/views/` + one registry line + an entry in `tests/test_layout.cpp`'s `non_default()` (the layout test fails otherwise, deliberately).
 - Pattern for a view: put the computation in a free, ImGui-free function declared in the header (unit-testable); `draw()` computes data first, updates the `AutoScale` ranges, then plots.
 - Trace views (XY, XYZ) share a series model in `xy_view.hpp`: `AxisSource{key,index}`, `TraceSeries`, `trace_points()` (samples where every axis has a value with the same time), `sync_series()` (auto-assigns new sources to series; a `seen` set stops re-assigning sources the user moved), per-series Options UI.
-- XY curve (`curve_view`): latest pair of equal-time array snapshots; `curve_pair()` finds a node with exactly two equal-length array children (used by the tree's node menu).
+- XY curve (`curve_view`): latest pair of equal-time array snapshots, one curve per source pair (0-1, 2-3, ...); `curve_pair()` finds a node with exactly two equal-length array children (used by the tree's node menu: new view, or `add_pair()` to an open one). Its `remove_source()` drops whole pairs so the rest stay aligned.
 
 ## Plot interaction: `AutoScale`
 

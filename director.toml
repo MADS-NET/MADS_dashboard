@@ -33,7 +33,7 @@ after = "broker"
 
 
 [dashboard]
-command = "mads dashboard -v"
+command = "build/mads-dashboard --verbose"
 enabled = false
 
 [bag_1]

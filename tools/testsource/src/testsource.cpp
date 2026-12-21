@@ -62,7 +62,15 @@ public:
         xs.push_back(xi);
         ys.push_back(sin(xi + t));
       }
+      
+      json xs2 = json::array(), ys2 = json::array();
+      for (int i = 0; i < _xy_points; i++) {
+        const double xi = 2 * pi * i / max(_xy_points - 1, 1);
+        xs2.push_back(xi);
+        ys2.push_back(cos(xi + t));
+      }
       out["xy"] = {{"x", xs}, {"y", ys}};
+      out["xy2"] = {{"x2", xs2}, {"y2", ys2}};
 
       if (_rows > 0 && _cols > 0) {
         const double cx = 0.5 + 0.3 * cos(2 * pi * t / 10),

@@ -69,36 +69,50 @@ void CurveView::draw_options() {
 }
 
 void CurveView::draw(const data::Store &store, const Timeline &tl) {
-  const data::Series *sx =
-      _sources.size() > 0 ? find(store, _sources[0]) : nullptr;
-  const data::Series *sy =
-      _sources.size() > 1 ? find(store, _sources[1]) : nullptr;
-  std::vector<double> xs, ys;
-  const bool have = sx && sy && sx->kind == data::Kind::Array &&
-                    sy->kind == data::Kind::Array &&
-                    curve_points(*sx, *sy, tl.now, xs, ys) && !xs.empty();
-
-  _scale.begin_frame();
-  if (_scale.on() && have) {
-    const auto [x0, x1] = std::minmax_element(xs.begin(), xs.end());
-    const auto [y0, y1] = std::minmax_element(ys.begin(), ys.end());
-    _scale.x.update(*x0, *x1);
-    _scale.y.update(*y0, *y1);
+  // sources are (X, Y) pairs: 0-1, 2-3, ...; an unpaired last source waits
+  const std::size_t n = _sources.size() / 2;
+  std::vector<std::vector<double>> xs(n), ys(n);
+  std::vector<bool> have(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const data::Series *sx = find(store, _sources[2 * i]);
+    const data::Series *sy = find(store, _sources[2 * i + 1]);
+    have[i] = sx && sy && sx->kind == data::Kind::Array &&
+              sy->kind == data::Kind::Array &&
+              curve_points(*sx, *sy, tl.now, xs[i], ys[i]) && !xs[i].empty();
   }
 
-  if (!ImPlot::BeginPlot("##curve", ImVec2(-1, -1)))
+  _scale.begin_frame();
+  if (_scale.on()) { // one range over all curves: update() replaces, not grows
+    double xmin = INFINITY, xmax = -INFINITY, ymin = INFINITY, ymax = -INFINITY;
+    for (std::size_t i = 0; i < n; ++i)
+      if (have[i]) {
+        const auto [x0, x1] = std::minmax_element(xs[i].begin(), xs[i].end());
+        const auto [y0, y1] = std::minmax_element(ys[i].begin(), ys[i].end());
+        xmin = std::min(xmin, *x0), xmax = std::max(xmax, *x1);
+        ymin = std::min(ymin, *y0), ymax = std::max(ymax, *y1);
+      }
+    _scale.x.update(xmin, xmax); // no-op when nothing to show (not finite)
+    _scale.y.update(ymin, ymax);
+  }
+
+  if (!ImPlot::BeginPlot("##curve", ImVec2(-1, -1),
+                         n > 1 ? ImPlotFlags_None : ImPlotFlags_NoLegend))
     return;
   const std::string xl = _sources.size() > 0 ? _sources[0] : std::string();
   const std::string yl = _sources.size() > 1 ? _sources[1] : std::string();
-  ImPlot::SetupAxes(xl.c_str(), yl.c_str());
+  ImPlot::SetupAxes(xl.c_str(), n > 1 ? nullptr : yl.c_str());
   if (_scale.on() && _scale.x.valid && _scale.y.valid) {
     ImPlot::SetupAxisLimits(ImAxis_X1, _scale.x.lo, _scale.x.hi,
                             ImPlotCond_Always);
     ImPlot::SetupAxisLimits(ImAxis_Y1, _scale.y.lo, _scale.y.hi,
                             ImPlotCond_Always);
   }
-  if (have) {
-    const ImVec4 col(_color[0], _color[1], _color[2], 1);
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!have[i])
+      continue;
+    // the colour option is the first curve's; the others follow the colormap
+    const ImVec4 col = i == 0 ? ImVec4(_color[0], _color[1], _color[2], 1)
+                              : ImPlot::GetColormapColor((int)i);
     ImPlotSpec spec;
     spec.LineColor = col;
     spec.MarkerFillColor = col;
@@ -106,15 +120,39 @@ void CurveView::draw(const data::Store &store, const Timeline &tl) {
     spec.MarkerSize = (float)_marker_size;
     if (_style != 0)
       spec.Marker = ImPlotMarker_Circle;
+    const std::string label = _sources[2 * i + 1] + "##" + std::to_string(i);
     if (_style == 1)
-      ImPlot::PlotScatter("curve", xs.data(), ys.data(), (int)xs.size(), spec);
+      ImPlot::PlotScatter(label.c_str(), xs[i].data(), ys[i].data(),
+                          (int)xs[i].size(), spec);
     else
-      ImPlot::PlotLine("curve", xs.data(), ys.data(), (int)xs.size(), spec);
+      ImPlot::PlotLine(label.c_str(), xs[i].data(), ys[i].data(),
+                       (int)xs[i].size(), spec);
   }
   _scale.set_hovered(ImPlot::IsPlotHovered() ||
                      ImPlot::IsAxisHovered(ImAxis_X1) ||
                      ImPlot::IsAxisHovered(ImAxis_Y1));
   ImPlot::EndPlot();
+}
+
+void CurveView::add_pair(const std::string &x, const std::string &y) {
+  for (std::size_t i = 0; i + 1 < _sources.size(); i += 2)
+    if (_sources[i] == x && _sources[i + 1] == y)
+      return;
+  // before an unpaired last source, which still waits for its Y
+  _sources.insert(_sources.end() - _sources.size() % 2, {x, y});
+}
+
+void CurveView::remove_source(const std::string &keypath) {
+  std::vector<std::string> kept;
+  for (std::size_t i = 0; i < _sources.size(); i += 2) {
+    const bool pair = i + 1 < _sources.size();
+    if (_sources[i] != keypath && !(pair && _sources[i + 1] == keypath)) {
+      kept.push_back(_sources[i]);
+      if (pair)
+        kept.push_back(_sources[i + 1]);
+    }
+  }
+  _sources = std::move(kept);
 }
 
 nlohmann::json CurveView::options() const {

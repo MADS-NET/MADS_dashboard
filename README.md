@@ -131,6 +131,7 @@ Then start the dashboard:
 - `position`: `[x, y, z]`, a 3D Lissajous curve.
 - `pose`: `[x, y, z, qw, qx, qy, qz]`, the same position with a rotation about z.
 - `xy`: `{"x": [...], "y": [...]}`, `xy_points` samples of a sine that moves in time.
+- `xy2`: `{"x": [...], "y": [...]}`, `xy_points` samples of a sine that moves in time (twice in amplitude than `xy`).
 - `map`: a `matrix_rows` × `matrix_cols` 2D Gaussian whose centre moves on a circle. It is omitted when either size is 0.
 - `state`: a string that cycles `idle` → `run` → `hold` every `state_period` seconds.
 - `alarm`: a bool, true when `accel[0] > 0.9`.
@@ -162,7 +163,7 @@ The host sleeps the full period after each tick, so `period = 10` gives about 83
   - *Readout* (numbers, bools, strings, arrays): latest value and its age.
   - *XY* (numbers, arrays): one or more traces over the time window. Each array added becomes a series using elements 0 and 1; numbers fill the X and Y of a series in turn. Options: per series, the field and array element of each axis, *Remove series*; `fade older`, `markers`.
   - *XYZ* (numbers, arrays): the same in 3D (right-drag rotates). A 7-element `[x, y, z, qw, qx, qy, qz]` array also shows its latest pose as red/green/blue body axes. Options as XY, plus `pose axes` and `equal scale` (on by default, so lengths and angles are true).
-  - *XY curve* (array pairs): the latest pair of equal-length arrays as one curve, e.g. `xy.x` against `xy.y`. Right-click the parent node (`xy`) → *New XY curve view*. Options: `style`, `marker size`, `color`.
+  - *XY curve* (array pairs): the latest pair of equal-length arrays as one curve, e.g. `xy.x` against `xy.y`. Right-click the parent node (`xy`) → *New XY curve view*; right-click another such node → *Add to XY curve #N* for one more curve in the same plot. Options: `style`, `marker size`, `color` (of the first curve).
   - *Histogram* (numbers): values in the time window, all sources on common bins; `bins`, `density`.
   - *Spectrum* (numbers): amplitude spectrum (FFT) of the time window; `log Y`.
   - *Boxplot* (numbers): statistics of the time window.

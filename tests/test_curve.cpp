@@ -88,3 +88,18 @@ TEST_CASE("curve_pair") {
     CHECK_FALSE(ui::curve_pair(st, "/ts", xk, yk));
   }
 }
+
+TEST_CASE("CurveView pairs of sources") {
+  ui::CurveView v(1);
+  v.add_source("/a"); // a lone source, from a field's menu
+  v.add_pair("/xy/x", "/xy/y");
+  v.add_pair("/xy2/x2", "/xy2/y2");
+  v.add_pair("/xy/x", "/xy/y"); // already shown
+  CHECK(v.sources() == std::vector<std::string>{"/xy/x", "/xy/y", "/xy2/x2",
+                                                "/xy2/y2", "/a"});
+  v.remove_source("/xy/y"); // drops its whole pair
+  CHECK(v.sources() ==
+        std::vector<std::string>{"/xy2/x2", "/xy2/y2", "/a"});
+  v.remove_source("/a");
+  CHECK(v.sources() == std::vector<std::string>{"/xy2/x2", "/xy2/y2"});
+}

@@ -145,7 +145,7 @@ Right-click a field to see:
 
 Right-click a topic name (the top node of its tree) to see its current time field. If it is not the MADS timecode, **Use MADS timecode as time** appears. On a derived `~` topic, **Remove** stops the script run that writes it and drops its data (section 8.1).
 
-Right-click a node that has exactly two array fields of equal length, such as `xy` with `x` and `y`, to get **New XY curve view** (section 7.5).
+Right-click a node that has exactly two array fields of equal length, such as `xy` with `x` and `y`, to get **New XY curve view**, and **Add to XY curve #N** for each open XY curve view (section 7.5).
 
 The field that gives its topic's time is greyed and marked `(time scale)`. This is `timecode` by default. Buffered fields are marked `(buffered)`.
 
@@ -244,14 +244,15 @@ Each view is titled by its type and number, for example `Time series #3`. Views 
 ### 7.5 XY curve
 
 - **Accepts**: Array only.
-- **Shows**: one curve made of two arrays of equal length, for example `/testsource/xy/x` against `/testsource/xy/y`. It shows the newest pair of snapshots that have the same time, at or before the timeline time. It does not keep a history.
+- **Shows**: one or more curves, each made of two arrays of equal length, for example `/testsource/xy/x` against `/testsource/xy/y`. Each curve shows its newest pair of snapshots that have the same time, at or before the timeline time. It does not keep a history. With more than one curve, a legend names each curve by its Y field.
 - **Creating it**: right-click the parent node (`xy`) and choose **New XY curve view**. The node must have exactly two array fields, of equal length. The first in name order is X, the second is Y.
+- **More curves**: right-click another such node (`xy2`) and choose **Add to XY curve #N**. The sources are read in pairs: 1st X with 2nd Y, 3rd X with 4th Y, and so on. Removing a source from the **Sources** menu removes its whole curve.
 
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `style` | line + markers | `line`, `markers` or `line + markers`. |
 | `marker size` | 4 | Size of the markers, from 1 to 10. |
-| `color` | blue (RGB 0.12, 0.47, 0.71) | Colour of the curve. |
+| `color` | blue (RGB 0.12, 0.47, 0.71) | Colour of the first curve. The other curves take the colours of the plot colormap. |
 
 ### 7.6 Histogram
 

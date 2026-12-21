@@ -831,16 +831,22 @@ void AppWindow::draw_node_menu(const std::string &path) {
     ImGui::TextDisabled("%s", path.c_str());
   }
   std::string xk, yk;
-  if (curve_pair(_store, path, xk, yk) &&
-      ImGui::MenuItem("New XY curve view")) {
+  if (!curve_pair(_store, path, xk, yk))
+    return;
+  if (ImGui::MenuItem("New XY curve view")) {
     for (const auto &type : view_types())
       if (std::string(type.name) == "XY curve") {
         auto v = type.make(_next_view_id++);
-        v->add_source(xk);
-        v->add_source(yk);
+        static_cast<CurveView &>(*v).add_pair(xk, yk);
         _views.push_back(std::move(v));
       }
   }
+  for (auto &v : _views) // another curve in the same plot: one more pair
+    if (auto *c = dynamic_cast<CurveView *>(v.get());
+        c && ImGui::MenuItem(("Add to " +
+                              v->title().substr(0, v->title().find("###")))
+                                 .c_str()))
+      c->add_pair(xk, yk);
 }
 
 void AppWindow::draw_source_menu(const std::string &key,

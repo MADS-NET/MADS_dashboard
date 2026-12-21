@@ -20,8 +20,9 @@ bool curve_points(const data::Series &x, const data::Series &y, double now,
 bool curve_pair(const data::Store &store, const std::string &node,
                 std::string &x_key, std::string &y_key);
 
-/// One curve from two equal-length arrays: the first source is X, the second
-/// is Y. Shows the latest pair received together at or before `tl.now`.
+/// Curves from pairs of equal-length arrays: sources 0, 2, ... are X, sources
+/// 1, 3, ... are Y. Each shows its latest pair received together at or before
+/// `tl.now`.
 class CurveView : public View {
 public:
   using View::View;
@@ -31,6 +32,10 @@ public:
   void draw_options() override;
   nlohmann::json options() const override;
   void set_options(const nlohmann::json &j) override;
+  /// Adds one more curve (sources are X, Y pairs), unless already shown.
+  void add_pair(const std::string &x, const std::string &y);
+  /// Removes every pair that uses `keypath`, so the others stay paired.
+  void remove_source(const std::string &keypath) override;
 
 private:
   int _style = 2; ///< 0 line, 1 markers, 2 line + markers
