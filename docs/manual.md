@@ -379,6 +379,7 @@ end
 | `fft_curve.lua` | a number | `spectrum`, as `{x, y}` | XY curve |
 | `autocorr.lua` | a number | `acf`: the normalised autocorrelation over the last 128 samples, against the lag in seconds, as `{x, y}` | XY curve |
 | `state_code.lua` | a string, e.g. `state` | `code`: the state as a number (in order of appearance, or fixed in the script), and `seconds` spent in it | Time series, Histogram |
+| `timestep.lua` | any field, e.g. `counter` | `dt`: the time since the previous sample, in seconds, and its running `mean`, `stddev`, `min` and `max` | Time series, Readout |
 
 The examples are installed in `<MADS prefix>/share/mads-dashboard/scripts`, with a `README.md` that sums up the script contract and the `dash` functions (**Open folder** on that folder shows it). They are also in the repository under `share/scripts/`. To change one, copy it to a folder of your own and rename it, as installing again overwrites them.
 

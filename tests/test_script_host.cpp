@@ -518,7 +518,8 @@ TEST_CASE("example scripts run on the fields they are meant for") {
       {"fft_curve.lua", {"/testsource/accel[0]"}},
       {"spectrogram.lua", {"/testsource/accel[0]"}},
       {"autocorr.lua", {"/testsource/accel[0]"}},
-      {"state_code.lua", {"/testsource/state"}}};
+      {"state_code.lua", {"/testsource/state"}},
+      {"timestep.lua", {"/testsource/counter"}}};
   const auto ex = examples();
   REQUIRE(ex.size() == inputs.size());
   for (const auto &[file, code] : ex) {

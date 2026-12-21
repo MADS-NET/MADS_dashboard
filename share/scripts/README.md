@@ -93,3 +93,4 @@ end
 | `fft_curve.lua` | a number | `spectrum`, as `{x, y}` | XY curve |
 | `autocorr.lua` | a number | `acf`, the autocorrelation against the lag in seconds, as `{x, y}` | XY curve |
 | `state_code.lua` | a string | `code`, the state as a number, and `seconds` spent in it | Time series, Histogram |
+| `timestep.lua` | any field | `dt`, the time since the previous sample, and its running `mean`, `stddev`, `min` and `max` | Time series, Readout |
