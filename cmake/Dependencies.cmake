@@ -160,7 +160,7 @@ add_library(dash_lua STATIC ${_lua_sources})
 # siglua: signal processing for scripts (global `sig`), bound to dash_lua
 FetchContent_Declare(mads_dash_siglua
   GIT_REPOSITORY https://github.com/pbosetti/siglua.git
-  GIT_TAG v1.1.2
+  GIT_TAG v1.2.0
   GIT_SHALLOW TRUE)
 set(SIGLUA_LUA_TARGET dash_lua)
 FetchContent_MakeAvailable(mads_dash_siglua)
