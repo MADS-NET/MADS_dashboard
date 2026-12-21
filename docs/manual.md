@@ -238,7 +238,7 @@ Each view is titled by its type and number, for example `Time series #3`. Views 
 | `Remove series` | | As in XY. |
 | `fade older` | on | As in XY. |
 | `markers` | off | As in XY. |
-| `pose axes` | on | If the X source of a series is a 7-element pose array `[x, y, z, qw, qx, qy, qz]`, its latest pose is drawn as three body axes: red for x, green for y and blue for z. Each axis is 10% of the largest extent of the trace. |
+| `pose axes` | on | If the X source of a series is a 7-element pose array `[x, y, z, qw, qx, qy, qz]`, its latest pose is drawn as three body axes: red for x, green for y and blue for z. Each axis is 5% of the plot's widest axis span, so it keeps its size on screen while the trace moves; if the trace does not move (a pure rotation, such as the `pose` of `quaternion.lua`), it is half the span. |
 | `equal scale` | on | The three axes have the same scale, so lengths and angles are true. |
 
 ### 7.5 XY curve

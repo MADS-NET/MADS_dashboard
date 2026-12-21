@@ -107,11 +107,12 @@ void XYZView::draw(const data::Store &store, const Timeline &tl) {
                            _equal ? ImPlot3DFlags_Equal : 0))
     return;
   ImPlot3D::SetupAxes("x", "y", "z");
-  if (_scale.on() && _scale.x.valid) {
-    StickyRange *r[3] = {&_scale.x, &_scale.y, &_scale.z};
-    double span = 0;
+  StickyRange *r[3] = {&_scale.x, &_scale.y, &_scale.z};
+  double span = 0; // widest axis; autoscale changes it only in steps
+  if (_scale.x.valid)
     for (auto *s : r)
       span = std::max(span, s->hi - s->lo);
+  if (_scale.on() && _scale.x.valid) {
     for (int d = 0; d < 3; ++d) {
       double a = r[d]->lo, b = r[d]->hi;
       if (_equal) { // one common span, centred per axis
@@ -137,9 +138,12 @@ void XYZView::draw(const data::Store &store, const Timeline &tl) {
                           : std::vector<double>();
     if (pose.empty())
       continue;
-    // axis length: 10% of the trace's largest extent
-    double len =
-        0.1 * std::max({extent(p.v[0]), extent(p.v[1]), extent(p.v[2])});
+    // A share of the plot's span: a share of the trace's extent in the window
+    // would breathe as the window slides. A still trace (a pure rotation, as
+    // from quaternion.lua) gets long axes.
+    const bool still =
+        std::max({extent(p.v[0]), extent(p.v[1]), extent(p.v[2])}) == 0;
+    double len = (still ? 0.5 : 0.05) * span;
     if (len <= 0)
       len = 1;
     const std::array<double, 4> q{pose[3], pose[4], pose[5], pose[6]};
