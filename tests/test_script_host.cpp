@@ -519,7 +519,8 @@ TEST_CASE("example scripts run on the fields they are meant for") {
       {"spectrogram.lua", {"/testsource/accel[0]"}},
       {"autocorr.lua", {"/testsource/accel[0]"}},
       {"state_code.lua", {"/testsource/state"}},
-      {"timestep.lua", {"/testsource/counter"}}};
+      {"timestep.lua", {"/testsource/counter"}},
+      {"window_stats.lua", {"/testsource/accel[0]", "/testsource/accel"}}};
   const auto ex = examples();
   REQUIRE(ex.size() == inputs.size());
   for (const auto &[file, code] : ex) {
@@ -569,6 +570,76 @@ TEST_CASE("a buffered input runs process() once per sample, at its time") {
   CHECK(out[0].recv_time == 1.5);
   CHECK(out[1].payload == json{{"value", 2.5}});
   CHECK(out[1].recv_time == 2.0);
+}
+
+TEST_CASE("dash.window_width: the timeline window; runs reading it restart") {
+  ScriptHost h;
+  h.set_window_width(10);
+  h.load("w", "local w = dash.window_width\nlocal n = 0\n"
+              "function process() n = n + 1 return {w = w, n = n} end");
+  h.load("c", kCounter); // never reads it
+  REQUIRE(h.bind("w", "/a/x", "~w").empty());
+  REQUIRE(h.bind("c", "/a/x", "~c").empty());
+  auto out = run(h, {{"x", 1}});
+  run(h, {{"x", 1}});
+  out = run(h, {{"x", 1}});
+  REQUIRE(out.size() == 2);
+  CHECK(out[0].payload == json{{"w", 10.0}, {"n", 3}});
+  CHECK(out[1].payload == json{{"n", 3}});
+  h.set_window_width(2);
+  out = run(h, {{"x", 1}});
+  CHECK(out[0].payload == json{{"w", 2.0}, {"n", 1}}); // restarted
+  CHECK(out[1].payload == json{{"n", 4}});             // kept its state
+  h.set_window_width(2);                               // no change: no restart
+  CHECK(run(h, {{"x", 1}})[0].payload["n"] == 2);
+}
+
+TEST_CASE("window_stats example: statistics over the timeline window") {
+  ScriptHost h;
+  h.set_window_width(1); // 1 s at 100 Hz: the last 100 samples
+  for (const auto &[file, code] : examples())
+    if (file == "window_stats.lua")
+      h.load("window_stats", code);
+  REQUIRE(h.bind("window_stats", "/a/x", "~s").empty());
+  std::vector<Message> out;
+  for (int i = 0; i < 500; ++i)
+    out = run(h, {{"x", double(i)}}, "a", i * 0.01);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].payload["min"].get<double>() == doctest::Approx(400));
+  CHECK(out[0].payload["max"].get<double>() == doctest::Approx(499));
+  CHECK(out[0].payload["mean"].get<double>() == doctest::Approx(449.5));
+  h.set_window_width(0); // "all": cumulative, from the restart on
+  for (int i = 500; i < 510; ++i)
+    out = run(h, {{"x", double(i)}}, "a", i * 0.01);
+  CHECK(out[0].payload["min"].get<double>() == doctest::Approx(500));
+  CHECK(out[0].payload["mean"].get<double>() == doctest::Approx(504.5));
+}
+
+TEST_CASE("timestep example: intervals over the timeline window") {
+  ScriptHost h;
+  h.set_window_width(1); // 1 s at 100 Hz: the last 100 intervals
+  for (const auto &[file, code] : examples())
+    if (file == "timestep.lua")
+      h.load("timestep", code);
+  REQUIRE(h.bind("timestep", "/a/x", "~s").empty());
+  REQUIRE(h.bind("timestep", "/b/x", "~b").empty());
+  CHECK(run(h, {{"x", 1}}, "b", 0).empty());        // a time base starting at 0
+  const auto first = run(h, {{"x", 1}}, "b", 0.01); // its 1st interval counts
+  REQUIRE(first.size() == 1);
+  CHECK_FALSE(first[0].payload.contains("q1")); // window not sized yet
+  std::vector<Message> out;
+  double t = 0;
+  for (int i = 0; i < 300; ++i, t += i % 2 ? 0.009 : 0.011) // 100 Hz, jitter
+    out = run(h, {{"x", 1}}, "a", t);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].payload["mean"].get<double>() == doctest::Approx(0.01));
+  CHECK(out[0].payload["rate"].get<double>() == doctest::Approx(100));
+  CHECK(out[0].payload["min"].get<double>() == doctest::Approx(0.009));
+  CHECK(out[0].payload["max"].get<double>() == doctest::Approx(0.011));
+  CHECK(out[0].payload["q1"].get<double>() == doctest::Approx(0.009));
+  CHECK(out[0].payload["q3"].get<double>() == doctest::Approx(0.011));
+  CHECK(run(h, {{"x", 1}}, "a", t - 1).empty()); // went back: skipped
+  CHECK(run(h, {{"x", 1}}, "a", t - 0.99).size() == 1);
 }
 
 TEST_CASE("autocorr example: a sine's autocorrelation is a cosine") {

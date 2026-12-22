@@ -64,6 +64,9 @@ public:
   void clear_bindings() { _bindings.clear(); }
   /// Turning a binding on clears its runtime error and restarts its state.
   void set_enabled(const std::string &output, bool on);
+  /// The timeline window in seconds (0: all), which scripts read as
+  /// `dash.window_width`. A change restarts the runs that have read it.
+  void set_window_width(double seconds);
   /// Why `output` cannot name a new binding ("" = it can): it must start
   /// with `~`, have a name after it, hold no `/`, `[` or `]`, and be unused.
   std::string output_error(const std::string &output) const;
@@ -90,6 +93,7 @@ private:
   void start(Binding &b);         ///< new Lua state from its script, if loaded
   std::vector<Script> _scripts;   ///< sorted by path, then name
   std::vector<Binding> _bindings; ///< in creation order
+  double _window_width = 0;
 };
 
 /// `<MADS prefix>/share/mads-dashboard/scripts`, the prefix found at runtime

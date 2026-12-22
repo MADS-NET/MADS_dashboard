@@ -239,6 +239,7 @@ void AppWindow::apply_layout(const nlohmann::json &j) {
       if (k.is_string())
         _store.set_buffered(k.get<std::string>(), true);
   }
+  _scripts.set_window_width(_timeline.window); // before the runs start
   // script bindings: the views may plot their derived ~topics
   _scripts.scan(_script_folders);
   _scripts.clear_bindings();
@@ -360,6 +361,7 @@ void AppWindow::draw_frame() {
         std::chrono::duration<double>(
             std::chrono::system_clock::now().time_since_epoch())
             .count();
+    _scripts.set_window_width(_timeline.window); // restarts runs reading it
     for (const auto &m : msgs) {
       const auto t = _store.ingest(m);
       if (_opts.stats)

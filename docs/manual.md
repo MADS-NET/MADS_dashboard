@@ -357,6 +357,7 @@ end
 - `dash.acf(t, v [, maxlag])`: normalised autocorrelation of `v` (1 at lag 0) for lags 0 to `maxlag` samples (default: half the samples). Returns `{ lag = {...}, r = {...} }`, with `lag` in seconds from the mean sample period of `t`, or `nil` when `v` has fewer than 2 samples or is constant.
 - `dash.window(n)`: a window of the last `n` samples, for spectra and other computations over recent data. `w:push(t, v)` adds one and drops the oldest when full; `w:full()`, `w:size()` (or `#w`), `w:count()` (samples ever pushed, to act every k samples), `w:times()` and `w:values()` (arrays, oldest first), `w:clear()`.
 - `dash.quat_to_euler(q)`: `roll, pitch, yaw` in degrees from a quaternion `{qw, qx, qy, qz}` (normalised first); yaw about z, then pitch about y, then roll about x. `dash.euler_to_quat(roll, pitch, yaw)` is the inverse and returns `{qw, qx, qy, qz}`.
+- `dash.window_width`: the timeline window (section 5), in seconds; `0` when it is `all`. A run that reads it is restarted whenever the window changes, so a script can size its buffers to the window at its top level. For example, `sig.stats{n = n}` (siglua) gives statistics over the last `n` samples; `window_stats.lua` derives `n` from the window and the measured sample rate. Runs that never read it keep their state when the window changes.
 - `dash.parse_iso_date(s)`: an ISO 8601 date-time string (`2024-06-01T12:34:56.789Z`, with a `+02:00` style offset, or with no zone for UTC) to UTC seconds since the epoch, as for `$date` time fields (section 4); `nil` if `s` is not one. A script run on a `$date` field gets the string itself, so use this to compute with it.
 
 ### 8.4 Errors
@@ -379,7 +380,8 @@ end
 | `fft_curve.lua` | a number | `spectrum`, as `{x, y}` | XY curve |
 | `autocorr.lua` | a number | `acf`: the normalised autocorrelation over the last 128 samples, against the lag in seconds, as `{x, y}` | XY curve |
 | `state_code.lua` | a string, e.g. `state` | `code`: the state as a number (in order of appearance, or fixed in the script), and `seconds` spent in it | Time series, Histogram |
-| `timestep.lua` | any field, e.g. `counter` | `dt`: the time since the previous sample, in seconds, and its running `mean`, `stddev`, `min` and `max` | Time series, Readout |
+| `window_stats.lua` | a number or an array, e.g. `accel` | `mean`, `std`, `min`, `max` and `rms` over the timeline window; restarted when the window changes | Time series, Readout |
+| `timestep.lua` | any field, e.g. `counter` | `dt`: the time since the previous sample, in seconds, and its `mean`, `stddev`, `min`, `max`, first and third quartile `q1` and `q3`, and the mean `rate` in Hz over the timeline window (when it is `all`: all samples, without the quartiles); restarted when the window changes | Time series, Readout |
 
 The examples are installed in `<MADS prefix>/share/mads-dashboard/scripts`, with a `README.md` that sums up the script contract and the `dash` functions (**Open folder** on that folder shows it). They are also in the repository under `share/scripts/`. To change one, copy it to a folder of your own and rename it, as installing again overwrites them.
 

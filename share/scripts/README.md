@@ -66,6 +66,7 @@ end
 | `dash.window(n)` | A window of the last `n` samples (time, value): adding one drops the oldest. Methods: `w:push(t, v)` adds a sample; `w:full()` is true once it holds `n`; `w:size()` (or `#w`) is how many it holds; `w:count()` is how many were ever pushed (to act every k samples); `w:times()` and `w:values()` return them as arrays, oldest first; `w:clear()` empties it. Values can be anything, such as numbers or whole arrays. |
 | `dash.quat_to_euler(q)` | `roll, pitch, yaw` in degrees (three values) from the quaternion `q = {qw, qx, qy, qz}`, normalised first. Convention: yaw about z, then pitch about y, then roll about x. |
 | `dash.euler_to_quat(roll, pitch, yaw)` | The inverse: the unit quaternion `{qw, qx, qy, qz}` from angles in degrees. Use `math.deg` and `math.rad` for radians. |
+| `dash.window_width` | Not a function: the timeline window, in seconds, as set in the dashboard (`0` when it is *all*). A run that reads it restarts whenever the window changes, so it can size its buffers at the top of the script, e.g. `sig.stats{n = ...}` for statistics over the window. |
 | `dash.parse_iso_date(s)` | The ISO 8601 date-time `s` (`2024-06-01T12:34:56.789Z`, `+02:00` style offsets, no zone = UTC) as UTC seconds since the epoch, or `nil` if `s` is not one. A script run on a `$date` field gets that string. |
 
 For `dash.fft` and `dash.acf`, `t` and `v` are arrays of numbers of equal length; anything else is an error.
@@ -93,4 +94,5 @@ end
 | `fft_curve.lua` | a number | `spectrum`, as `{x, y}` | XY curve |
 | `autocorr.lua` | a number | `acf`, the autocorrelation against the lag in seconds, as `{x, y}` | XY curve |
 | `state_code.lua` | a string | `code`, the state as a number, and `seconds` spent in it | Time series, Histogram |
-| `timestep.lua` | any field | `dt`, the time since the previous sample, and its running `mean`, `stddev`, `min` and `max` | Time series, Readout |
+| `window_stats.lua` | a number or an array | `mean`, `std`, `min`, `max`, `rms` over the timeline window (`sig.stats{n}`, with `n` from the measured sample rate) | Time series, Readout |
+| `timestep.lua` | any field | `dt`, the time since the previous sample, and its `mean`, `stddev`, `min`, `max`, quartiles `q1` and `q3`, and the mean `rate` in Hz over the timeline window | Time series, Readout |

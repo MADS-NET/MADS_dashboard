@@ -373,7 +373,21 @@ function dash.euler_to_quat(roll, pitch, yaw)
 end
 )lua";
 
-void open_libs(lua_State *L) {
+constexpr const char *kUsesWindow = "dash.uses_window"; // registry flag
+
+// dash.window_width is served here, not stored, so that the host knows which
+// runs read it: those restart when the timeline window changes.
+int dash_index(lua_State *L) {
+  if (lua_type(L, 2) != LUA_TSTRING ||
+      std::strcmp(lua_tostring(L, 2), "window_width") != 0)
+    return 0;
+  lua_pushboolean(L, 1);
+  lua_setfield(L, LUA_REGISTRYINDEX, kUsesWindow);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  return 1;
+}
+
+void open_libs(lua_State *L, double window_width) {
   const luaL_Reg libs[] = {{LUA_GNAME, luaopen_base},
                            {LUA_MATHLIBNAME, luaopen_math},
                            {LUA_STRLIBNAME, luaopen_string},
@@ -400,6 +414,11 @@ void open_libs(lua_State *L) {
   if (luaL_loadbuffer(L, kDashLua, std::strlen(kDashLua), "=dash") ||
       (lua_pushvalue(L, -2), lua_pcall(L, 1, 0, 0)))
     lua_pop(L, 1); // cannot fail (tested); without it `dash` lacks those
+  lua_createtable(L, 0, 1); // metatable
+  lua_pushnumber(L, window_width);
+  lua_pushcclosure(L, dash_index, 1);
+  lua_setfield(L, -2, "__index");
+  lua_setmetatable(L, -2);
   lua_setglobal(L, "dash");
   luaL_requiref(L, "sig", luaopen_siglua, 1);
   lua_pop(L, 1);
@@ -407,9 +426,10 @@ void open_libs(lua_State *L) {
 
 // Compiles and runs the chunk, reads `accepts`; returns an error or "".
 std::string init(lua_State *L, const std::string &name,
-                 const std::string &source, std::vector<data::Kind> &accepts) {
+                 const std::string &source, std::vector<data::Kind> &accepts,
+                 double window_width) {
   const std::string file = name + ".lua";
-  open_libs(L);
+  open_libs(L, window_width);
   lua_sethook(L, budget_hook, LUA_MASKCOUNT, kHookEvery);
   if (luaL_loadbuffer(L, source.data(), source.size(), ("@" + file).c_str()) ||
       pcall_budget(L, 0))
@@ -499,7 +519,8 @@ void ScriptHost::load(const std::string &name, const std::string &source,
   } else {
     std::unique_ptr<lua_State, decltype(&lua_close)> L(luaL_newstate(),
                                                        lua_close);
-    s.error = init(L.get(), name, source, s.accepts); // a probe: checks only
+    s.error = init(L.get(), name, source, s.accepts, // a probe: checks only
+                   _window_width);
   }
   Script *old = path.empty() ? nullptr : find_path(path);
   if (path.empty()) // loaded from a string: replaces the one of that name
@@ -541,7 +562,7 @@ void ScriptHost::start(Binding &b) {
   }
   std::shared_ptr<lua_State> L(luaL_newstate(), lua_close);
   std::vector<data::Kind> accepts;
-  b.error = init(L.get(), s->name, s->source, accepts);
+  b.error = init(L.get(), s->name, s->source, accepts, _window_width);
   take_print(L.get(), b.printed); // from the script's top level
   if (b.error.empty())
     b.L = std::move(L);
@@ -626,6 +647,21 @@ std::string ScriptHost::bind(const std::string &script,
 void ScriptHost::unbind(const std::string &output) {
   std::erase_if(_bindings,
                 [&](const Binding &b) { return b.output == output; });
+}
+
+void ScriptHost::set_window_width(double seconds) {
+  if (seconds == _window_width)
+    return;
+  _window_width = seconds;
+  for (auto &b : _bindings) {
+    if (!b.L)
+      continue;
+    lua_getfield(b.L.get(), LUA_REGISTRYINDEX, kUsesWindow);
+    const bool uses = lua_toboolean(b.L.get(), -1);
+    lua_pop(b.L.get(), 1);
+    if (uses)
+      start(b);
+  }
 }
 
 void ScriptHost::set_enabled(const std::string &output, bool on) {
