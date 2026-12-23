@@ -5,7 +5,7 @@
 -- See https://pbosetti.github.io/siglua for SigLua library documentation.
 -- See https://mads-net.github.io/guides/dashboard.html for dashboard 
 -- documentation.
--- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- See the plugin https://github.com/mads-net/lua_plugin for how to convert the 
 -- script into an agent
 
 accepts = "number"
