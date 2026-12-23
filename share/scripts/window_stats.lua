@@ -3,6 +3,13 @@
 -- The run restarts when the window changes. With the window set to "all",
 -- the statistics are over every sample since the start.
 -- Plot them in a Time series or a Readout.
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
+
 accepts = {"number", "array"}
 
 local probe = 20 -- samples used to measure the sample rate

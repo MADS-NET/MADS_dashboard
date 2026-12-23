@@ -1,5 +1,12 @@
 -- Spectrogram of a number: every 16 samples the spectrum of the last 128
 -- samples becomes a new row of a 64-row matrix. Show waterfall in a Heatmap.
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
+
 accepts = "number"
 
 local N, EVERY, ROWS = 128, 16, 64

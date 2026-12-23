@@ -1,6 +1,13 @@
 -- Low-pass filter (alpha 0.1) of a number, or of each element of an array,
 -- and the time derivative of the filtered value. Run it on a field (in
 -- Sources, right-click > Run script), then plot lp and d in a Time series.
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
+
 accepts = {"number", "array"}
 
 local alpha = 0.1 -- 0..1: smaller is smoother

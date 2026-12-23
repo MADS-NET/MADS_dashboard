@@ -4,6 +4,12 @@
 -- window at "all", the statistics cover every sample since the start, without
 -- the quartiles (they need a window). Plot dt in a Time series, the rest in
 -- a Readout.
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
 
 local probe = 20        -- intervals measured before sizing the window
 local all = sig.stats() -- every interval since the (re)start

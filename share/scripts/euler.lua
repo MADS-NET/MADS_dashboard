@@ -2,6 +2,13 @@
 -- {qw, qx, qy, qz}, or on a 7-element pose {x, y, z, qw, qx, qy, qz} (then
 -- the position comes out as pos too). Use a Time series (roll, pitch, yaw)
 -- or an XYZ view (pos).
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
+
 accepts = "array"
 
 function process(p)

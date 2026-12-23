@@ -1,5 +1,12 @@
 -- A state string to a number, and the seconds spent in the current state.
 -- Use a Time series, or a Histogram of code.
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
+
 accepts = "string"
 
 -- Fixed codes, if you want them (e.g. {idle = 0, run = 1, hold = 2}); other

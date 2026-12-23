@@ -1,6 +1,13 @@
 -- Autocorrelation of a number over its last 128 samples, for lags 0..64
 -- samples, refreshed every 16 samples. x is the lag in seconds, y the
 -- normalised autocorrelation (1 at lag 0). Show acf in an XY curve view.
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
+
 accepts = "number"
 
 local N, MAXLAG, EVERY = 128, 64, 16

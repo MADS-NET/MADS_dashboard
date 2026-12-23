@@ -2,6 +2,13 @@
 -- on a 3-element array {roll, pitch, yaw}. Returns q = {qw, qx, qy, qz} and
 -- pose = {0, 0, 0, qw, qx, qy, qz}: add pose to an XYZ view to see the
 -- rotation as body axes.
+-- 
+-- See https://pbosetti.github.io/siglua for SigLua library documentation.
+-- See https://mads-net.github.io/guides/dashboard.html for dashboard 
+-- documentation.
+-- See the plugin https://github.io/mads-net/lua_plugin for how to convert the 
+-- script into an agent
+
 accepts = "array"
 
 function process(a)
