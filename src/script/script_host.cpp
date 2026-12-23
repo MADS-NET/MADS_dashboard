@@ -18,6 +18,7 @@ extern "C" {
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <tuple>
 
@@ -110,8 +111,11 @@ json to_json(lua_State *L, int i, int depth = 0) {
   return o;
 }
 
+// Registry flag: an argument of the current call is nil.
+constexpr const char *kIncomplete = "dash.incomplete";
+
 struct Call {
-  const json *x;
+  const std::vector<json> *x; ///< one per input, null = missing
   double t;
   json *out;
   bool *has;
@@ -120,9 +124,17 @@ struct Call {
 int run_process(lua_State *L) {
   auto *c = static_cast<Call *>(lua_touserdata(L, 1));
   lua_getglobal(L, "process");
-  push_json(L, *c->x);
+  const int n = static_cast<int>(c->x->size());
+  luaL_checkstack(L, n + 1, "too many inputs");
+  bool incomplete = false;
+  for (const json &x : *c->x) {
+    incomplete = incomplete || x.is_null();
+    push_json(L, x);
+  }
+  lua_pushboolean(L, incomplete);
+  lua_setfield(L, LUA_REGISTRYINDEX, kIncomplete);
   lua_pushnumber(L, c->t);
-  lua_call(L, 2, 1);
+  lua_call(L, n + 1, 1);
   if (lua_isnil(L, -1))
     return 0;
   *c->out = to_json(L, -1);
@@ -280,6 +292,13 @@ int dash_parse_iso_date(lua_State *L) {
   return 1;
 }
 
+// dash.input_incomplete(): whether an input of this call is nil.
+int dash_input_incomplete(lua_State *L) {
+  lua_getfield(L, LUA_REGISTRYINDEX, kIncomplete);
+  lua_pushboolean(L, lua_toboolean(L, -1));
+  return 1;
+}
+
 // print(...): keeps the last line, for the Scripts panel (the GUI's stdout
 // is discarded when it runs detached). Read by take_print().
 constexpr const char *kPrintKey = "dash.print";
@@ -409,6 +428,7 @@ void open_libs(lua_State *L, double window_width) {
   const luaL_Reg dash[] = {{"fft", dash_fft},
                            {"acf", dash_acf},
                            {"parse_iso_date", dash_parse_iso_date},
+                           {"input_incomplete", dash_input_incomplete},
                            {nullptr, nullptr}};
   luaL_newlib(L, dash);
   if (luaL_loadbuffer(L, kDashLua, std::strlen(kDashLua), "=dash") ||
@@ -424,10 +444,11 @@ void open_libs(lua_State *L, double window_width) {
   lua_pop(L, 1);
 }
 
-// Compiles and runs the chunk, reads `accepts`; returns an error or "".
+// Compiles and runs the chunk, reads `accepts` and `inputs`; returns an error
+// or "".
 std::string init(lua_State *L, const std::string &name,
                  const std::string &source, std::vector<data::Kind> &accepts,
-                 double window_width) {
+                 std::vector<std::string> &inputs, double window_width) {
   const std::string file = name + ".lua";
   open_libs(L, window_width);
   lua_sethook(L, budget_hook, LUA_MASKCOUNT, kHookEvery);
@@ -446,6 +467,20 @@ std::string init(lua_State *L, const std::string &name,
   lua_pop(L, 1);
   if (!has_process)
     return file + ": no process() function";
+  lua_getglobal(L, "inputs");
+  if (!lua_isnil(L, -1)) {
+    const lua_Integer n =
+        lua_istable(L, -1) ? static_cast<lua_Integer>(lua_rawlen(L, -1)) : 0;
+    for (lua_Integer k = 1; k <= n; ++k) {
+      lua_rawgeti(L, -1, k);
+      if (lua_type(L, -1) == LUA_TSTRING)
+        inputs.emplace_back(lua_tostring(L, -1));
+      lua_pop(L, 1);
+    }
+    if (n == 0 || static_cast<lua_Integer>(inputs.size()) != n)
+      return file + ": inputs must be a list of names, such as {\"a\", \"b\"}";
+  }
+  lua_pop(L, 1);
   lua_getglobal(L, "accepts");
   if (lua_type(L, -1) == LUA_TSTRING) { // a single kind: wrap it
     lua_createtable(L, 1, 0);
@@ -520,7 +555,7 @@ void ScriptHost::load(const std::string &name, const std::string &source,
     std::unique_ptr<lua_State, decltype(&lua_close)> L(luaL_newstate(),
                                                        lua_close);
     s.error = init(L.get(), name, source, s.accepts, // a probe: checks only
-                   _window_width);
+                   s.inputs, _window_width);
   }
   Script *old = path.empty() ? nullptr : find_path(path);
   if (path.empty()) // loaded from a string: replaces the one of that name
@@ -560,9 +595,19 @@ void ScriptHost::start(Binding &b) {
     b.error = b.script + ".lua does not load (see its error)";
     return;
   }
+  const std::size_t takes = std::max<std::size_t>(s->inputs.size(), 1);
+  if (takes != 1 + b.more_inputs.size()) { // the script changed
+    b.error = b.script + ".lua takes " + std::to_string(takes) +
+              " input(s), this run has " +
+              std::to_string(1 + b.more_inputs.size()) +
+              ": remove it and run the script again";
+    return;
+  }
   std::shared_ptr<lua_State> L(luaL_newstate(), lua_close);
   std::vector<data::Kind> accepts;
-  b.error = init(L.get(), s->name, s->source, accepts, _window_width);
+  std::vector<std::string> inputs;
+  b.error =
+      init(L.get(), s->name, s->source, accepts, inputs, _window_width);
   take_print(L.get(), b.printed); // from the script's top level
   if (b.error.empty())
     b.L = std::move(L);
@@ -631,12 +676,14 @@ std::string ScriptHost::default_output(const std::string &script,
 
 std::string ScriptHost::bind(const std::string &script,
                              const std::string &input,
-                             const std::string &output, bool enabled) {
+                             const std::string &output, bool enabled,
+                             const std::vector<std::string> &more_inputs) {
   if (auto err = output_error(output); !err.empty())
     return err;
   Binding b;
   b.script = script;
   b.input = input;
+  b.more_inputs = more_inputs;
   b.output = output;
   b.enabled = enabled;
   start(b);
@@ -678,40 +725,70 @@ void ScriptHost::on_message(const data::Message &msg, double t,
                             const data::Store &store) {
   // topics may hold '/': match the keypath prefix, not its first component
   const std::string prefix = "/" + msg.topic;
-  if (msg.topic.starts_with('~') ||
-      std::ranges::none_of(_bindings, [&](const Binding &b) {
-        return b.enabled && b.L && b.input.size() > prefix.size() &&
-               b.input.starts_with(prefix) &&
-               (b.input[prefix.size()] == '/' || b.input[prefix.size()] == '[');
-      }))
+  const auto in_topic = [&](const std::string &k) {
+    return k.size() > prefix.size() && k.starts_with(prefix) &&
+           (k[prefix.size()] == '/' || k[prefix.size()] == '[');
+  };
+  // The values of one binding, by sample time (and its repetition, as a time
+  // field may repeat a time).
+  struct Rows {
+    Binding *b;
+    std::vector<std::string> paths;
+    std::vector<std::map<double, int>> seen;
+    std::map<std::pair<double, int>, std::vector<json>> x;
+  };
+  std::vector<Rows> runs;
+  if (!msg.topic.starts_with('~'))
+    for (auto &b : _bindings) {
+      if (!b.enabled || !b.L)
+        continue;
+      std::vector<std::string> paths{b.input};
+      paths.insert(paths.end(), b.more_inputs.begin(), b.more_inputs.end());
+      if (std::ranges::none_of(paths, in_topic))
+        continue;
+      const std::size_t n = paths.size();
+      runs.push_back(
+          {&b, std::move(paths), std::vector<std::map<double, int>>(n), {}});
+    }
+  if (runs.empty())
     return;
   // keypaths exactly as the Store (and so the Sources tree) names them
   store.samples(msg, t,
                 [&](const std::string &path, const json &x, double ts) {
-                  for (auto &b : _bindings) {
-                    if (!b.enabled || !b.L || b.input != path)
-                      continue;
-                    lua_State *L = b.L.get();
-                    json payload;
-                    bool has = false;
-                    Call call{&x, ts, &payload, &has};
-                    const auto t0 = std::chrono::steady_clock::now();
-                    lua_pushcfunction(L, run_process);
-                    lua_pushlightuserdata(L, &call);
-                    const int rc = pcall_budget(L, 1);
-                    ++b.calls;
-                    b.total_us += std::chrono::duration<double, std::micro>(
-                                      std::chrono::steady_clock::now() - t0)
-                                      .count();
-                    take_print(L, b.printed);
-                    if (rc) {
-                      b.error = pop_error(L);
-                      b.enabled = false;
-                    } else if (has) {
-                      out.push_back({b.output, std::move(payload), ts});
+                  for (auto &r : runs)
+                    for (std::size_t i = 0; i < r.paths.size(); ++i) {
+                      if (r.paths[i] != path)
+                        continue;
+                      auto &row = r.x[{ts, r.seen[i][ts]++}];
+                      row.resize(r.paths.size());
+                      row[i] = x;
                     }
-                  }
                 });
+  for (auto &r : runs) {
+    Binding &b = *r.b;
+    lua_State *L = b.L.get();
+    for (const auto &[key, values] : r.x) {
+      json payload;
+      bool has = false;
+      Call call{&values, key.first, &payload, &has};
+      const auto t0 = std::chrono::steady_clock::now();
+      lua_pushcfunction(L, run_process);
+      lua_pushlightuserdata(L, &call);
+      const int rc = pcall_budget(L, 1);
+      ++b.calls;
+      b.total_us += std::chrono::duration<double, std::micro>(
+                        std::chrono::steady_clock::now() - t0)
+                        .count();
+      take_print(L, b.printed);
+      if (rc) {
+        b.error = pop_error(L);
+        b.enabled = false;
+        break;
+      }
+      if (has)
+        out.push_back({b.output, std::move(payload), key.first});
+    }
+  }
 }
 
 fs::path folders_file() {

@@ -202,11 +202,14 @@ nlohmann::json AppWindow::current_layout() const {
   auto j = layout_to_json(_views, _timeline.window, _buffer,
                           ImGui::SaveIniSettingsToMemory());
   auto &scripts = j["scripts"] = nlohmann::json::array();
-  for (const auto &b : _scripts.bindings())
+  for (const auto &b : _scripts.bindings()) {
     scripts.push_back({{"script", b.script},
                        {"input", b.input},
                        {"output", b.output},
                        {"enabled", b.enabled}});
+    if (!b.more_inputs.empty())
+      scripts.back()["more_inputs"] = b.more_inputs;
+  }
   auto &times = j["time_fields"] = nlohmann::json::object();
   for (const auto &[topic, tb] : _store.time_bases())
     times[topic] = {
@@ -247,8 +250,10 @@ void AppWindow::apply_layout(const nlohmann::json &j) {
     for (const auto &n : *it) {
       std::string err;
       if (n.is_object())
-        err = _scripts.bind(n.value("script", ""), n.value("input", ""),
-                            n.value("output", ""), n.value("enabled", true));
+        err = _scripts.bind(
+            n.value("script", ""), n.value("input", ""), n.value("output", ""),
+            n.value("enabled", true),
+            n.value("more_inputs", std::vector<std::string>{}));
       else if (n.is_string()) // saved before scripts were bound to fields
         err = "script " + n.get<std::string>() +
               ": run it again from the Sources tree (right-click > Run script)";
@@ -605,7 +610,10 @@ void AppWindow::draw_scripts() {
       bool on = b.enabled;
       if (ImGui::Checkbox(b.output.c_str(), &on))
         toggle = {b.output, on};
-      ImGui::SetItemTooltip("%s -> %s", b.input.c_str(), b.output.c_str());
+      std::string from = b.input;
+      for (const auto &k : b.more_inputs)
+        from += ", " + k;
+      ImGui::SetItemTooltip("%s -> %s", from.c_str(), b.output.c_str());
       ImGui::SameLine();
       if (!b.error.empty())
         ImGui::TextColored(red, "error");
@@ -936,9 +944,30 @@ void AppWindow::draw_source_menu(const std::string &key,
     scripts = true;
     if (!ImGui::BeginMenu(sc.name.c_str()))
       continue;
-    if (ImGui::IsWindowAppearing())
+    if (ImGui::IsWindowAppearing()) {
       std::snprintf(_bind_output, sizeof _bind_output, "%s",
                     _scripts.default_output(sc.name, key).c_str());
+      _bind_more.clear();
+    }
+    bool picked = true; // every further input has its field
+    if (!sc.inputs.empty()) {
+      _bind_more.resize(sc.inputs.size() - 1);
+      ImGui::TextDisabled("%s = %s", sc.inputs[0].c_str(), key.c_str());
+      for (std::size_t i = 0; i < _bind_more.size(); ++i) {
+        std::string &field = _bind_more[i];
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize("M").x * 32);
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::BeginCombo(sc.inputs[i + 1].c_str(), field.c_str())) {
+          for (const auto &[k, other] : _store.series())
+            if (sc.accepts_kind(other.kind) && _store.topic_of(k) == topic &&
+                ImGui::Selectable(k.c_str(), k == field))
+              field = k;
+          ImGui::EndCombo();
+        }
+        ImGui::PopID();
+        picked = picked && !field.empty();
+      }
+    }
     ImGui::TextDisabled("Output topic");
     ImGui::SetNextItemWidth(ImGui::CalcTextSize("M").x * 32);
     const bool enter =
@@ -947,9 +976,9 @@ void AppWindow::draw_source_menu(const std::string &key,
     const std::string err = _scripts.output_error(_bind_output);
     if (!err.empty())
       ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", err.c_str());
-    if (ImGui::MenuItem("Run", nullptr, false, err.empty()) ||
-        (enter && err.empty())) {
-      _scripts.bind(sc.name, key, _bind_output);
+    const bool ready = err.empty() && picked;
+    if (ImGui::MenuItem("Run", nullptr, false, ready) || (enter && ready)) {
+      _scripts.bind(sc.name, key, _bind_output, true, _bind_more);
       ImGui::CloseCurrentPopup(); // closes the whole menu chain
     }
     ImGui::EndMenu();

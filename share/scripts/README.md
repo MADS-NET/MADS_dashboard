@@ -5,7 +5,8 @@ of the received messages. To run one, right-click a field in the dashboard's
 Sources tree and choose **Run script ▸ \<script\>**. Its results become a
 derived topic, `~<script>:<topic>.<field>` by default (you can edit the name).
 Every view can plot it. The same script can run on several fields at once; each
-run has its own state.
+run has its own state. A script can also take [several fields](#several-inputs)
+of the same message.
 
 This folder holds the example scripts. Installing the dashboard overwrites
 them: to change one, copy it to a folder of your own, rename it, and add that
@@ -57,6 +58,24 @@ end
   Sources) removes the run and its data. Saving the file reloads the script and
   restarts its runs.
 
+## Several inputs
+
+```lua
+inputs = {"a", "b"}            -- one argument of process() per name, then t
+accepts = "number"             -- applies to every input
+
+function process(a, b, t)
+  if dash.input_incomplete() then return nil end
+  return a - b
+end
+```
+
+Right-click the field for the first input, choose **Run script ▸ \<script\>**,
+and pick the other fields, of the same topic. `process` gets the values of one
+message (for buffered fields: of one sample time). A field the message does not
+have, or that is `null`, is `nil`, so check before computing with it: an error
+stops the run. There is no call when all are missing.
+
 ## The `dash` library
 
 | Function | Returns |
@@ -67,6 +86,7 @@ end
 | `dash.quat_to_euler(q)` | `roll, pitch, yaw` in degrees (three values) from the quaternion `q = {qw, qx, qy, qz}`, normalised first. Convention: yaw about z, then pitch about y, then roll about x. |
 | `dash.euler_to_quat(roll, pitch, yaw)` | The inverse: the unit quaternion `{qw, qx, qy, qz}` from angles in degrees. Use `math.deg` and `math.rad` for radians. |
 | `dash.window_width` | Not a function: the timeline window, in seconds, as set in the dashboard (`0` when it is *all*). A run that reads it restarts whenever the window changes, so it can size its buffers at the top of the script, e.g. `sig.stats{n = ...}` for statistics over the window. |
+| `dash.input_incomplete()` | `true` when an input of the current call is `nil` (see *Several inputs*). |
 | `dash.parse_iso_date(s)` | The ISO 8601 date-time `s` (`2024-06-01T12:34:56.789Z`, `+02:00` style offsets, no zone = UTC) as UTC seconds since the epoch, or `nil` if `s` is not one. A script run on a `$date` field gets that string. |
 
 For `dash.fft` and `dash.acf`, `t` and `v` are arrays of numbers of equal length; anything else is an error.
@@ -93,6 +113,7 @@ end
 | `spectrogram.lua` | a number | `waterfall`: the last 64 spectra of 128 samples, as rows | Heatmap |
 | `fft_curve.lua` | a number | `spectrum`, as `{x, y}` | XY curve |
 | `autocorr.lua` | a number | `acf`, the autocorrelation against the lag in seconds, as `{x, y}` | XY curve |
+| `difference.lua` | two numbers of one topic | `value`, the first minus the second | Time series |
 | `state_code.lua` | a string | `code`, the state as a number, and `seconds` spent in it | Time series, Histogram |
 | `window_stats.lua` | a number or an array | `mean`, `std`, `min`, `max`, `rms` over the timeline window (`sig.stats{n}`, with `n` from the measured sample rate) | Time series, Readout |
 | `timestep.lua` | any field | `dt`, the time since the previous sample, and its `mean`, `stddev`, `min`, `max`, quartiles `q1` and `q3`, and the mean `rate` in Hz over the timeline window | Time series, Readout |

@@ -518,6 +518,7 @@ TEST_CASE("example scripts run on the fields they are meant for") {
       {"fft_curve.lua", {"/testsource/accel[0]"}},
       {"spectrogram.lua", {"/testsource/accel[0]"}},
       {"autocorr.lua", {"/testsource/accel[0]"}},
+      {"difference.lua", {"/testsource/accel[0]"}},
       {"state_code.lua", {"/testsource/state"}},
       {"timestep.lua", {"/testsource/counter"}},
       {"window_stats.lua", {"/testsource/accel[0]", "/testsource/accel"}}};
@@ -540,7 +541,10 @@ TEST_CASE("example scripts run on the fields they are meant for") {
             if (path == in)
               CHECK(h.scripts()[0].accepts_kind(mads_dash::data::kind_of(v)));
           });
-      REQUIRE(h.bind(name, in, "~out").empty());
+      std::vector<std::string> more;
+      if (file == "difference.lua")
+        more = {"/testsource/accel[1]"};
+      REQUIRE(h.bind(name, in, "~out", true, more).empty());
       std::size_t outputs = 0;
       for (int i = 0; i < 200; ++i) {
         const double t = 1000 + i * 0.01;
@@ -570,6 +574,56 @@ TEST_CASE("a buffered input runs process() once per sample, at its time") {
   CHECK(out[0].recv_time == 1.5);
   CHECK(out[1].payload == json{{"value", 2.5}});
   CHECK(out[1].recv_time == 2.0);
+}
+
+TEST_CASE("several inputs of one message; a missing one is nil") {
+  const char *src = "inputs = {'a', 'b'}\n"
+                    "function process(a, b, t)\n"
+                    "  if dash.input_incomplete() then\n"
+                    "    return {only = a or b, t = t}\n"
+                    "  end\n"
+                    "  return a - b\n"
+                    "end";
+  ScriptHost h;
+  h.load("d", src);
+  REQUIRE(h.scripts()[0].inputs == std::vector<std::string>{"a", "b"});
+  REQUIRE(h.bind("d", "/a/x", "~d", true, {"/a/y/z"}).empty());
+  auto out = run(h, {{"x", 5}, {"y", {{"z", 2}}}});
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].payload == json{{"value", 3}});
+  CHECK(run(h, {{"x", 5}})[0].payload == json{{"only", 5}, {"t", 1.0}});
+  CHECK(run(h, {{"y", {{"z", 2}}}})[0].payload == json{{"only", 2}, {"t", 1.0}});
+  CHECK(run(h, {{"other", 1}}).empty()); // no input at all: no call
+  CHECK(h.bindings()[0].calls == 3);
+
+  // a run whose number of fields no longer matches the script does not start
+  REQUIRE(h.bind("d", "/a/x", "~short").empty());
+  CHECK(h.bindings()[1].error.find("takes 2 input") != std::string::npos);
+
+  h.load("bad", "inputs = 'a'\nfunction process() end");
+  CHECK(std::ranges::any_of(h.scripts(), [](auto &s) {
+    return s.name == "bad" && s.error.find("inputs must be") != std::string::npos;
+  }));
+}
+
+TEST_CASE("buffered inputs are paired by sample time") {
+  ScriptHost h;
+  h.load("s", "inputs = {'a', 'b'}\nfunction process(a, b) "
+              "return a and b and a + b end");
+  REQUIRE(h.bind("s", "/a/x", "~s", true, {"/a/y"}).empty());
+  mads_dash::data::Store st;
+  st.set_buffered("/a/x", true);
+  st.set_buffered("/a/y", true);
+  std::vector<Message> out;
+  for (const double t : {1.0, 2.0}) {
+    const Message m{"a", {{"x", {1, 2}}, {"y", {10, 20}}}, 0};
+    st.ingest_at(m, t);
+    h.on_message(m, t, out, st);
+  }
+  REQUIRE(out.size() == 2);
+  CHECK(out[0].payload == json{{"value", 11}});
+  CHECK(out[0].recv_time == 1.5);
+  CHECK(out[1].payload == json{{"value", 22}});
 }
 
 TEST_CASE("dash.window_width: the timeline window; runs reading it restart") {

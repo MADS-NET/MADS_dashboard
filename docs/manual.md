@@ -301,6 +301,7 @@ The same script can run on several fields at once. Each run has its own output t
 
 - Right-click a field in the Sources tree and choose **Run script ▸ <script>**. The menu lists the scripts that accept the field's kind of data (section 8.3, `accepts`).
 - The submenu shows the **output topic**. By default it is `~<script>:<topic>.<field>`: for example `~smooth:testsource.accel`, or `~fft_curve:testsource.accel.0` for `accel[0]`. You can edit it. It must start with `~`, cannot hold `/`, `[` or `]`, and must not be used by another run. Click **Run**, or press Enter.
+- For a script with several inputs (section 8.3), the submenu also has one list per further input, with the fields of the same topic that the script accepts. **Run** is enabled once all are picked. The default output name follows the first field.
 - The run starts at once and is listed in the Scripts panel under its script, with:
   - a checkbox to pause and resume it (resuming restarts its state);
   - the number of calls and the mean time per call;
@@ -360,6 +361,22 @@ end
 - `dash.window_width`: the timeline window (section 5), in seconds; `0` when it is `all`. A run that reads it is restarted whenever the window changes, so a script can size its buffers to the window at its top level. For example, `sig.stats{n = n}` (siglua) gives statistics over the last `n` samples; `window_stats.lua` derives `n` from the window and the measured sample rate. Runs that never read it keep their state when the window changes.
 - `dash.parse_iso_date(s)`: an ISO 8601 date-time string (`2024-06-01T12:34:56.789Z`, with a `+02:00` style offset, or with no zone for UTC) to UTC seconds since the epoch, as for `$date` time fields (section 4); `nil` if `s` is not one. A script run on a `$date` field gets the string itself, so use this to compute with it.
 
+**Several inputs.** A script that sets `inputs`, a list of names, takes that many fields of one topic: `process` gets one argument per name, then `t`.
+
+```lua
+inputs = {"a", "b"}
+accepts = "number"              -- applies to every input
+
+function process(a, b, t)
+  if dash.input_incomplete() then return nil end
+  return a - b
+end
+```
+
+- The values come from the same message. A field the message does not have, or that is `null`, is `nil`; `dash.input_incomplete()` is `true` when any is. There is no call when all are missing. Using `nil` in arithmetic is an error, which stops the run (section 8.4).
+- Buffered fields are paired by sample time: chunks of the same length that arrive in the same messages match element by element; otherwise the calls see `nil` for the other inputs.
+- If the number of `inputs` of a script changes, remove its runs and run it again.
+
 ### 8.4 Errors
 
 - A script that does not load shows *error* and the message (with the file name and line) in the panel, and is not offered in the menu. Its runs stop until the file is fixed. Causes: a syntax error, no `process` function, an unknown kind in `accepts`, or a `topics` variable. Scripts written for earlier versions of the dashboard set `topics` and read whole messages, `process(topic, msg, t)`: remove `topics`, take the value from `x`, and run the script on the field.
@@ -379,6 +396,7 @@ end
 | `spectrogram.lua` | a number, e.g. `accel[0]` | `waterfall`: spectra of the last 128 samples, the last 64 of them as rows | Heatmap |
 | `fft_curve.lua` | a number | `spectrum`, as `{x, y}` | XY curve |
 | `autocorr.lua` | a number | `acf`: the normalised autocorrelation over the last 128 samples, against the lag in seconds, as `{x, y}` | XY curve |
+| `difference.lua` | two numbers of one topic, e.g. `accel[0]` and `accel[1]` | the first minus the second | Time series |
 | `state_code.lua` | a string, e.g. `state` | `code`: the state as a number (in order of appearance, or fixed in the script), and `seconds` spent in it | Time series, Histogram |
 | `window_stats.lua` | a number or an array, e.g. `accel` | `mean`, `std`, `min`, `max` and `rms` over the timeline window; restarted when the window changes | Time series, Readout |
 | `timestep.lua` | any field, e.g. `counter` | `dt`: the time since the previous sample, in seconds, and its `mean`, `stddev`, `min`, `max`, first and third quartile `q1` and `q3`, and the mean `rate` in Hz over the timeline window (when it is `all`: all samples, without the quartiles); restarted when the window changes | Time series, Readout |
@@ -406,7 +424,7 @@ For work that needs NumPy or SciPy, machine learning, or should also feed other 
 
 - **File → Save layout...** writes a JSON file, `layout.json` by default.
 - **File → Load layout...** opens a JSON file. It replaces the current views, the timeline window and the buffer, and sets the time fields and buffered fields it lists.
-- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the scripts running, each with `script`, `input` field, `output` topic and `enabled`, section 8.1), `time_fields` (topic → `{field, scale, uptime}`: the time field's keypath, its unit in seconds, and whether it counts since boot, section 4), `buffered` (the buffered fields' keypaths, section 4.1) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
+- A layout file has `format` (1), `window` (seconds), `buffer` (seconds), `imgui_ini` (the docking state), `scripts` (the scripts running, each with `script`, `input` field, `output` topic, `enabled` and, for several inputs, `more_inputs`, section 8.1), `time_fields` (topic → `{field, scale, uptime}`: the time field's keypath, its unit in seconds, and whether it counts since boot, section 4), `buffered` (the buffered fields' keypaths, section 4.1) and `views`. Each view has `type`, `id`, `sources` and `options`. Views of unknown type, or with missing fields, are skipped with a message on stderr.
 
 ### 9.3 HDF5 export
 

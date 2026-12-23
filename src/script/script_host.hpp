@@ -12,25 +12,29 @@ struct lua_State;
 namespace mads_dash::script {
 
 /// One user script: a Lua file whose `process(x, t)` computes derived data
-/// from the value `x` of one field. It runs only through a Binding.
+/// from the value `x` of one field (or, with `inputs`, `process(a, b, ..., t)`
+/// from several fields of one message). It runs only through a Binding.
 struct Script {
   std::string name;           ///< file stem
   std::filesystem::path path; ///< empty for scripts loaded from a string
   std::filesystem::file_time_type mtime{};
   std::string source;
   std::vector<data::Kind> accepts; ///< from `accepts`; empty = any kind
+  std::vector<std::string> inputs; ///< names from `inputs`; empty = one, `x`
   std::string error;               ///< load error (empty = ok)
 
   bool ok() const { return error.empty(); }
   bool accepts_kind(data::Kind k) const;
 };
 
-/// A script bound to one field: it runs on every value of `input` and writes
-/// the derived topic `output`. Each binding has its own Lua state, so the
+/// A script bound to its input fields: it runs on their values and writes the
+/// derived topic `output`. Each binding has its own Lua state, so the
 /// same script bound to two fields keeps two separate states.
 struct Binding {
   std::string script; ///< Script::name
   std::string input;  ///< keypath, `/topic/a/b` or `/topic/arr[2]`
+  /// Keypaths of the second, third... input, of the same topic as `input`
+  std::vector<std::string> more_inputs;
   std::string output; ///< derived topic, `~...`
   bool enabled = true;
   std::string error;   ///< runtime error, or why it cannot run (empty = ok)
@@ -58,7 +62,8 @@ public:
   /// an error (and binds nothing) when `output` is not a valid, unused name;
   /// see output_error(). A missing script is not an error: the binding waits.
   std::string bind(const std::string &script, const std::string &input,
-                   const std::string &output, bool enabled = true);
+                   const std::string &output, bool enabled = true,
+                   const std::vector<std::string> &more_inputs = {});
   void unbind(const std::string &output);
   /// Removes every binding.
   void clear_bindings() { _bindings.clear(); }
@@ -74,10 +79,11 @@ public:
   std::string default_output(const std::string &script,
                              const std::string &input) const;
 
-  /// Runs every enabled binding whose input field is in `msg` (never derived
+  /// Runs every enabled binding with an input field in `msg` (never derived
   /// `~` topics) and appends its result to `out` as a message of its output
   /// topic, its `recv_time` set to the sample's time. The fields are walked
   /// as `store` sees them: a buffered input calls process() once per sample.
+  /// Inputs are paired by sample time; one with no value at that time is nil.
   /// A runtime error (or a call exceeding the instruction budget) sets
   /// Binding::error and disables that binding.
   void on_message(const data::Message &msg, double t,
